@@ -26,6 +26,14 @@ from app.reservation_workflows import (
 )
 from app.pms_core import Stay
 from app.phase_a_workflows import stay_or_404 as authorized_stay_or_404
+from app.phase_a_workflows import (
+    DepositApply,
+    DepositRequest,
+    apply_deposit,
+    receive_deposit,
+    refund_deposit,
+)
+from app.models import DepositTransaction, LedgerEntry
 from app.tenancy import Organization, Property, PropertyUserAccess
 from tenant_test_support import ensure_test_property
 
@@ -98,11 +106,27 @@ class FrontDeskReleaseRegressionTests(unittest.TestCase):
             )
             self.assertEqual(Decimal(charge.line_total), Decimal("100.00"))
 
+            transactions_before_rejected_checkout = db.scalar(
+                select(func.count(FinancialTransaction.id)).where(FinancialTransaction.folio_id == folio_id)
+            )
+            items_before_rejected_checkout = db.scalar(
+                select(func.count(FolioItem.id)).where(FolioItem.folio_id == folio_id)
+            )
             with self.assertRaises(HTTPException) as unsettled_checkout:
                 check_out_reservation(reservation_id, db, user)
             self.assertEqual(unsettled_checkout.exception.status_code, 409)
             self.assertEqual(db.get(Reservation, reservation_id).status, "checked_in")
             self.assertEqual(db.get(Folio, folio_id).status, "open")
+            self.assertEqual(
+                db.scalar(select(func.count(FinancialTransaction.id)).where(FinancialTransaction.folio_id == folio_id)),
+                transactions_before_rejected_checkout,
+                "failed checkout must roll back any room-night ledger postings",
+            )
+            self.assertEqual(
+                db.scalar(select(func.count(FolioItem.id)).where(FolioItem.folio_id == folio_id)),
+                items_before_rejected_checkout,
+                "failed checkout must not leave partial folio charges",
+            )
 
             payment_payload = PaymentCreate(amount=Decimal("100.00"), method="cash", reference=f"SYN-{suffix}")
             payment = add_payment(folio_id, payment_payload, f"e2e-{suffix}", db, user)
@@ -584,6 +608,169 @@ class FrontDeskReleaseRegressionTests(unittest.TestCase):
                 db.scalar(select(func.count(Payment.id)).where(Payment.folio_id == folio_id)),
                 2,
             )
+            db.rollback()
+
+
+    def test_deposit_receive_refund_and_apply_preserve_balances_and_ledger(self):
+        suffix = uuid4().hex[:10]
+        with Session(engine) as db:
+            property_ = ensure_test_property(db)
+            if db.scalar(select(BusinessDateState.id).where(BusinessDateState.property_id == property_.id)) is None:
+                db.add(BusinessDateState(property_id=property_.id, current_business_date=date.today()))
+                db.flush()
+            role = db.scalar(select(Role).where(Role.name == "admin"))
+            if role is None:
+                role = Role(name="admin")
+                db.add(role)
+                db.flush()
+            user = User(username=f"deposit-flow-{suffix}", password_hash="test", role_id=role.id)
+            db.add(user)
+            db.flush()
+            db.add(PropertyUserAccess(
+                user_id=user.id,
+                property_id=property_.id,
+                access_scope="property",
+                is_primary=True,
+            ))
+            guest = Guest(property_id=property_.id, full_name=f"Deposit guest {suffix}")
+            room_type = RoomType(property_id=property_.id, name=f"Deposit type {suffix}", base_rate=Decimal("100.00"))
+            db.add_all([guest, room_type])
+            db.flush()
+            room = Room(property_id=property_.id, number=f"DEP-{suffix}", room_type_id=room_type.id, status="reserved")
+            db.add(room)
+            db.flush()
+            reservation = Reservation(
+                property_id=property_.id,
+                guest_id=guest.id,
+                check_in=date.today(),
+                check_out=date.today() + timedelta(days=1),
+                status="reserved",
+            )
+            db.add(reservation)
+            db.flush()
+            folio = Folio(reservation_id=reservation.id, status="open")
+            stay = Stay(
+                reservation_id=reservation.id,
+                room_id=room.id,
+                guest_id=guest.id,
+                status="reserved",
+                check_in=reservation.check_in,
+                check_out=reservation.check_out,
+                agreed_rate=Decimal("100.00"),
+            )
+            db.add_all([folio, stay])
+            db.flush()
+            db.add(ReservationRoom(reservation_id=reservation.id, room_id=room.id))
+            db.commit()
+
+            received = receive_deposit(
+                stay.id,
+                DepositRequest(amount=Decimal("80.00"), payment_method="cash", reference=f"DEP-{suffix}"),
+                db,
+                user,
+            )
+            self.assertEqual(Decimal(received["balance"]), Decimal("80.00"))
+            received_rows = db.scalars(
+                select(DepositTransaction).where(DepositTransaction.stay_id == stay.id)
+            ).all()
+            self.assertEqual(len(received_rows), 1)
+            self.assertEqual(received_rows[0].transaction_type, "received")
+
+            with self.assertRaises(HTTPException) as excessive_refund:
+                refund_deposit(
+                    stay.id,
+                    DepositRequest(amount=Decimal("80.01"), payment_method="cash"),
+                    db,
+                    user,
+                )
+            self.assertEqual(excessive_refund.exception.status_code, 409)
+            self.assertEqual(
+                db.scalar(select(func.count(DepositTransaction.id)).where(DepositTransaction.stay_id == stay.id)),
+                1,
+                "rejected refund must not create a deposit transaction",
+            )
+
+            refunded = refund_deposit(
+                stay.id,
+                DepositRequest(amount=Decimal("20.00"), payment_method="cash", reference=f"REF-{suffix}"),
+                db,
+                user,
+            )
+            self.assertEqual(Decimal(refunded["balance"]), Decimal("60.00"))
+
+            applied = apply_deposit(
+                stay.id,
+                DepositApply(amount=Decimal("60.00"), notes="Apply remaining advance"),
+                db,
+                user,
+            )
+            self.assertEqual(Decimal(applied["balance"]), Decimal("0.00"))
+            self.assertEqual(applied["folio_id"], folio.id)
+            self.assertEqual(
+                db.scalar(select(func.count(Payment.id)).where(Payment.folio_id == folio.id)),
+                1,
+            )
+            payment = db.scalar(select(Payment).where(Payment.folio_id == folio.id))
+            self.assertEqual(Decimal(payment.amount), Decimal("60.00"))
+            self.assertEqual(payment.method, "deposit")
+
+            transactions = db.scalars(
+                select(FinancialTransaction).where(FinancialTransaction.reservation_id == reservation.id)
+            ).all()
+            self.assertEqual(
+                {tx.transaction_type for tx in transactions},
+                {"deposit_received", "deposit_refund", "deposit_applied"},
+            )
+            for tx in transactions:
+                entries = db.scalars(select(LedgerEntry).where(LedgerEntry.transaction_id == tx.id)).all()
+                debits = sum((Decimal(entry.amount) for entry in entries if entry.direction == "debit"), Decimal("0.00"))
+                credits = sum((Decimal(entry.amount) for entry in entries if entry.direction == "credit"), Decimal("0.00"))
+                self.assertEqual(debits, credits, f"ledger transaction {tx.id} must balance")
+            self.assertEqual(
+                db.scalar(select(func.count(DepositTransaction.id)).where(DepositTransaction.stay_id == stay.id)),
+                3,
+            )
+            db.rollback()
+
+    def test_deposit_application_rejects_amount_above_balance_without_payment_or_ledger_rows(self):
+        suffix = uuid4().hex[:10]
+        with Session(engine) as db:
+            property_ = ensure_test_property(db)
+            if db.scalar(select(BusinessDateState.id).where(BusinessDateState.property_id == property_.id)) is None:
+                db.add(BusinessDateState(property_id=property_.id, current_business_date=date.today()))
+                db.flush()
+            role = db.scalar(select(Role).where(Role.name == "admin"))
+            if role is None:
+                role = Role(name="admin")
+                db.add(role)
+                db.flush()
+            user = User(username=f"deposit-guard-{suffix}", password_hash="test", role_id=role.id)
+            db.add(user)
+            db.flush()
+            db.add(PropertyUserAccess(user_id=user.id, property_id=property_.id, access_scope="property", is_primary=True))
+            guest = Guest(property_id=property_.id, full_name=f"Deposit guard guest {suffix}")
+            room_type = RoomType(property_id=property_.id, name=f"Deposit guard type {suffix}", base_rate=Decimal("100.00"))
+            db.add_all([guest, room_type])
+            db.flush()
+            room = Room(property_id=property_.id, number=f"DGA-{suffix}", room_type_id=room_type.id, status="reserved")
+            reservation = Reservation(property_id=property_.id, guest_id=guest.id, check_in=date.today(), check_out=date.today() + timedelta(days=1), status="reserved")
+            db.add_all([room, reservation])
+            db.flush()
+            folio = Folio(reservation_id=reservation.id, status="open")
+            stay = Stay(reservation_id=reservation.id, room_id=room.id, guest_id=guest.id, status="reserved", check_in=reservation.check_in, check_out=reservation.check_out, agreed_rate=Decimal("100.00"))
+            db.add_all([folio, stay])
+            db.flush()
+            db.commit()
+
+            receive_deposit(stay.id, DepositRequest(amount=Decimal("25.00"), payment_method="bank_transfer"), db, user)
+            payment_count = db.scalar(select(func.count(Payment.id)).where(Payment.folio_id == folio.id))
+            ledger_count = db.scalar(select(func.count(FinancialTransaction.id)).where(FinancialTransaction.reservation_id == reservation.id))
+            with self.assertRaises(HTTPException) as excessive_apply:
+                apply_deposit(stay.id, DepositApply(amount=Decimal("25.01")), db, user)
+            self.assertEqual(excessive_apply.exception.status_code, 409)
+            self.assertEqual(db.scalar(select(func.count(Payment.id)).where(Payment.folio_id == folio.id)), payment_count)
+            self.assertEqual(db.scalar(select(func.count(FinancialTransaction.id)).where(FinancialTransaction.reservation_id == reservation.id)), ledger_count)
+            self.assertEqual(Decimal(db.scalar(select(DepositTransaction.amount).where(DepositTransaction.stay_id == stay.id))), Decimal("25.00"))
             db.rollback()
 
 
