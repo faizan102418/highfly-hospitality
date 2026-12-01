@@ -380,3 +380,17 @@ if __name__ == "__main__":
             self.assertEqual(rejected.exception.status_code, 404)
             self.assertEqual(deposit_balance(db, ctx["target"].id), Decimal("0.00"))
             db.rollback()
+
+    def test_transfer_uses_net_balance_after_prior_refund(self):
+        with Session(engine) as db:
+            ctx = self.make_context(db)
+            self.receive(db, ctx["source"], ctx["user"], "30.00")
+            refund_deposit(ctx["source"].id, DepositRequest(
+                amount=Decimal("8.00"), payment_method="cash",
+            ), db, ctx["user"])
+            result = transfer_deposit(ctx["source"].id, DepositTransfer(
+                target_stay_id=ctx["target"].id, amount=Decimal("22.00"),
+            ), db, ctx["user"])
+            self.assertEqual(Decimal(result["source_balance"]), Decimal("0.00"))
+            self.assertEqual(Decimal(result["target_balance"]), Decimal("22.00"))
+            db.rollback()
