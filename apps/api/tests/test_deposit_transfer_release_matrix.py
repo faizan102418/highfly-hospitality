@@ -168,3 +168,18 @@ if __name__ == "__main__":
             self.assertEqual(Decimal(second["source_balance"]), Decimal("40.00"))
             self.assertEqual(Decimal(second["target_balance"]), Decimal("35.00"))
             db.rollback()
+
+    def test_insufficient_transfer_is_rejected_without_partial_rows(self):
+        with Session(engine) as db:
+            ctx = self.make_context(db)
+            self.receive(db, ctx["source"], ctx["user"], "10.00")
+            before = db.scalar(select(DepositTransaction.id).order_by(DepositTransaction.id.desc()))
+            with self.assertRaises(HTTPException) as rejected:
+                transfer_deposit(ctx["source"].id, DepositTransfer(
+                    target_stay_id=ctx["target"].id, amount=Decimal("10.01"),
+                ), db, ctx["user"])
+            self.assertEqual(rejected.exception.status_code, 409)
+            self.assertEqual(deposit_balance(db, ctx["source"].id), Decimal("10.00"))
+            self.assertEqual(deposit_balance(db, ctx["target"].id), Decimal("0.00"))
+            self.assertEqual(db.scalar(select(DepositTransaction.id).order_by(DepositTransaction.id.desc())), before)
+            db.rollback()
