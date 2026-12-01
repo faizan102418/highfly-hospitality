@@ -212,6 +212,7 @@ class ConfigurationValidationTests(unittest.TestCase):
             self.assertEqual(settings_a["settings"]["check_in_time"], "16:00")
             self.assertEqual(settings_b["settings"]["check_in_time"], "15:00")
             self.assertEqual(current_settings["property_id"], property_a.id)
+            self.assertEqual(current_settings["property_name"], property_a.name)
             self.assertEqual(current_settings["settings"]["check_in_time"], "16:00")
             self.assertEqual(current_settings["sources"]["check_in_time"], "property")
             self.assertEqual(branding_a.display_name, "Hotel A Custom")

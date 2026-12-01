@@ -126,6 +126,7 @@ def _effective_settings_response(db: Session, property_: Property) -> dict[str, 
     resolved = resolve_effective_settings(organization_values, property_values)
     return {
         "property_id": property_.id,
+        "property_name": property_.name,
         **resolved,
         "allowed_keys": sorted(resolved["settings"].keys()),
         "inherited_from_organization": {
