@@ -130,3 +130,15 @@ class DepositTransferReleaseMatrixTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+    def test_full_transfer_exhausts_source_balance(self):
+        with Session(engine) as db:
+            ctx = self.make_context(db)
+            self.receive(db, ctx["source"], ctx["user"], "40.00")
+            result = transfer_deposit(ctx["source"].id, DepositTransfer(
+                target_stay_id=ctx["target"].id, amount=Decimal("40.00"),
+            ), db, ctx["user"])
+            self.assertEqual(Decimal(result["source_balance"]), Decimal("0.00"))
+            self.assertEqual(Decimal(result["target_balance"]), Decimal("40.00"))
+            self.assertEqual(deposit_balance(db, ctx["source"].id), Decimal("0.00"))
+            db.rollback()
