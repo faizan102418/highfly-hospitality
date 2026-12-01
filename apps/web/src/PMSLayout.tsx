@@ -45,6 +45,12 @@ export default function PMSLayout({ user, propertyName, view, modules, onViewCha
       previousView.current = view;
       window.scrollTo(0, 0);
       content.current?.focus({ preventScroll: true });
+      if (window.matchMedia('(prefers-reduced-motion: no-preference)').matches) {
+        content.current?.animate(
+          [{ opacity: .65, transform: 'translateY(6px)' }, { opacity: 1, transform: 'translateY(0)' }],
+          { duration: 180, easing: 'ease-out' },
+        );
+      }
     }
   }, [view]);
 

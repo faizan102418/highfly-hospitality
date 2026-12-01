@@ -257,3 +257,48 @@
 .dashboard-donut-label { position: absolute; z-index: 1; inset: 0; display: grid; align-content: center; justify-items: center; gap: 2px; color: var(--ui-ink); }
 .dashboard-donut-label strong { font-size: 20px; }
 .dashboard-donut-label small { font-size: 11px; color: var(--ui-muted); }
+
+/* Shared interaction feedback for the staff workspace. */
+.simple-main {
+  background: radial-gradient(ellipse at top right, #dceefb 0, transparent 480px), var(--ui-canvas);
+}
+.simple-content .panel {
+  box-shadow: 0 2px 4px #17273c08, 0 12px 24px -22px #143f68a0;
+}
+.simple-content .panel-head h2 { letter-spacing: -.025em; }
+.simple-content :is(.primary-button, .secondary-button, .reservation-row, .availability-picker button),
+:is(.simple-nav-item, .ui-logout, .ui-menu-toggle, .auth-card button, .shift-cards button) {
+  transition: background-color 150ms ease, border-color 150ms ease, box-shadow 150ms ease;
+}
+.simple-content button:disabled { cursor: default; }
+.shift-cards button:hover, .shift-cards button:focus-visible {
+  background: #ffffff24;
+  border-color: #c1efff;
+  box-shadow: inset 0 0 0 1px #c1efff44;
+}
+.shift-cards button strong { font-variant-numeric: tabular-nums; }
+.shift-cards button small { color: #d1f7ff; }
+.dashboard-kpi strong { font-variant-numeric: tabular-nums; }
+
+.room-status-legend button {
+  display: flex;
+  min-height: 38px;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 9px;
+  width: 100%;
+  text-align: left;
+  font: inherit;
+  font-size: 13px;
+  color: var(--ui-ink);
+  border: 1px solid transparent;
+  border-radius: 7px;
+  background: transparent;
+}
+.room-status-legend button span { display: inline-flex; align-items: center; gap: 7px; text-transform: capitalize; }
+.room-status-legend button:hover { background: #edf6fc; }
+.room-status-legend button[aria-pressed="true"] { background: var(--ui-soft); border-color: var(--ui-accent); }
+.revenue-date-controls { display: flex; flex-wrap: wrap; align-items: end; gap: 8px; }
+.revenue-date-buttons { display: flex; gap: 6px; }
+.revenue-date-buttons button { width: 42px; padding-inline: 0; }

@@ -102,7 +102,7 @@ function ProductPage() {
           </div>
         </div>
         <div className="workflow-preview" aria-live="polite">
-          <h3>{screen.name}</h3><p>{screen.description}</p>
+          <div key={active} className="workflow-description"><h3>{screen.name}</h3><p>{screen.description}</p></div>
           <table><caption>Example {screen.name.toLowerCase()} records</caption><thead><tr>{screen.columns.map(column => <th key={column} scope="col">{column}</th>)}</tr></thead>
             <tbody>{screen.rows.map(row => <tr key={row[0]}>{row.map((cell, index) => <td key={cell}>{index === 2 ? <span className="preview-status">{cell}</span> : cell}</td>)}</tr>)}</tbody>
           </table>

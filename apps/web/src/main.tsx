@@ -102,6 +102,8 @@ function DashboardView({ dashboard, management, finance, history, trendFailed, c
     : 'var(--chart-muted) 0 100%';
   let roomOffset = 0;
   const roomColors: Record<string, string> = { occupied: '#1669ad', available: '#35b7bd', reserved: '#e4a242', dirty: '#8190a4', out_of_order: '#c45356' };
+  const [roomStatusFilter, setRoomStatusFilter] = useState<string | null>(null);
+  const visibleRoomTiles = roomStatusFilter ? rooms.filter(room => room.status === roomStatusFilter) : rooms;
   const roomChartCounts = statusCounts;
   const roomTotal = Math.max(0, roomChartCounts.reduce((sum, row) => sum + row.count, 0));
   const roomGradient = roomTotal > 0
@@ -133,8 +135,11 @@ function DashboardView({ dashboard, management, finance, history, trendFailed, c
         <div className="panel-head"><div><p className="muted">{historical ? 'Archived performance' : 'Today at a glance'}</p><h2>{historical ? 'Closing snapshot' : 'Operations'}</h2></div><span>{historical ? 'Closed' : dashboard?.business_date || '—'}</span></div>
         {!historical && <div className="dashboard-room-pie-layout">
           <div className="dashboard-pie dashboard-room-pie" style={{ background: `conic-gradient(${roomGradient})` }} role="img" aria-label={`Room status across ${roomTotal} rooms. See the adjoining legend for counts.`}><span className="dashboard-donut-label"><strong>{roomTotal}</strong><small>rooms</small></span></div>
-          <div className="dashboard-pie-list">
-            {roomChartCounts.map(row => <div key={row.status}><span><i className="legend-dot" style={{ background: roomColors[row.status] }} />{roomLabel(row.status)}</span><strong>{row.count}</strong></div>)}
+          <div className="dashboard-pie-list room-status-legend" role="group" aria-label="Filter the room grid by status">
+            {roomChartCounts.map(row => <button type="button" key={row.status} aria-controls="dashboard-room-inventory" aria-pressed={roomStatusFilter === row.status}
+              onClick={() => setRoomStatusFilter(current => current === row.status ? null : row.status)}>
+              <span><i className="legend-dot" style={{ background: roomColors[row.status] }} />{roomLabel(row.status)}</span><strong>{row.count}</strong>
+            </button>)}
           </div>
         </div>}
         <div className="dashboard-ops-grid">
@@ -148,7 +153,14 @@ function DashboardView({ dashboard, management, finance, history, trendFailed, c
     </section>
 
     {!historical && <section className="dashboard-three-grid">
-      <section className="panel"><div className="panel-head"><div><p className="muted">Live inventory</p><h2>Room status</h2></div><span>{rooms.length} rooms</span></div><div className="dashboard-room-grid">{rooms.map(room => <div className={`dashboard-room room-${room.status}`} key={room.id}><strong>{room.number}</strong><span>{roomLabel(room.status)}</span><small>{typeById.get(room.room_type_id)?.name || 'Unassigned'}</small></div>)}</div></section>
+      <section className="panel" id="dashboard-room-inventory">
+        <div className="panel-head">
+          <div><h2>Room status</h2><span role="status">{visibleRoomTiles.length} {visibleRoomTiles.length === 1 ? 'room' : 'rooms'}{roomStatusFilter ? ` · ${roomLabel(roomStatusFilter)}` : ''}</span></div>
+          {roomStatusFilter && <button type="button" className="secondary-button small-button" onClick={() => setRoomStatusFilter(null)}>Show all</button>}
+        </div>
+        {visibleRoomTiles.length ? <div className="dashboard-room-grid">{visibleRoomTiles.map(room => <div className={`dashboard-room room-${room.status}`} key={room.id}><strong>{room.number}</strong><span>{roomLabel(room.status)}</span><small>{typeById.get(room.room_type_id)?.name || 'Unassigned'}</small></div>)}</div>
+          : <p className="muted">{roomStatusFilter ? 'No rooms currently have this status.' : 'No rooms have been added yet.'}</p>}
+      </section>
 
       <section className="panel"><div className="panel-head"><div><p className="muted">Front desk</p><h2>Today's arrivals</h2></div><span>{arrivals.length}</span></div>{arrivals.length ? <div className="dashboard-list">{arrivals.map(r => <div key={r.id}><div><strong>{reservationGuest(r)}</strong><span>Room {reservationRooms(r)}</span><small className={r.status === 'checked_in' ? 'dashboard-arrival-status checked-in' : 'dashboard-arrival-status'}>{r.status === 'checked_in' ? 'Checked in' : 'Expected arrival'}</small></div><b>{r.check_in}</b></div>)}</div> : <p className="muted">No arrivals recorded for this business date.</p>}<div className="dashboard-mini-stats"><span>Departures <strong>{departures.length}</strong></span><span>In house <strong>{inHouse.length}</strong></span><span>Reservations <strong>{currentReservations.length}</strong></span></div></section>
 

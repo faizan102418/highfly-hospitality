@@ -23,6 +23,8 @@ export default function DashboardRevenueChart({ days, failed }: { days: RevenueD
   const top = Math.ceil(max / magnitude) * magnitude;
   const active = days.find(day => day.date === (hoverDate || chosenDate)) ?? days[days.length - 1];
   const index = days.indexOf(active);
+  const chosenIndex = days.findIndex(day => day.date === chosenDate);
+  const selectedIndex = chosenIndex < 0 ? days.length - 1 : chosenIndex;
   const labels = [0, 7, 14, 21, days.length - 1].filter(position => position < days.length);
   const x = (position: number) => position / Math.max(1, days.length - 1) * 100;
   const y = (value: number) => 100 - value / top * 100;
@@ -62,11 +64,17 @@ export default function DashboardRevenueChart({ days, failed }: { days: RevenueD
       </div>
       <div className="revenue-dates" aria-hidden="true">{labels.map(position => <span key={position}>{formatDate.format(new Date(days[position].date))}</span>)}</div>
     </div>
-    <label className="revenue-date-select">Inspect a date
-      <select value={days.some(day => day.date === chosenDate) ? chosenDate : ''} onChange={event => setChosenDate(event.target.value)}>
-        <option value="">Latest business date</option>
-        {days.map(day => <option key={day.date} value={day.date}>{day.date} · {formatMoney(amount(day))}</option>)}
-      </select>
-    </label>
+    <div className="revenue-date-controls">
+      <label className="revenue-date-select">Inspect a date
+        <select value={chosenIndex < 0 ? '' : chosenDate} onChange={event => setChosenDate(event.target.value)}>
+          <option value="">Latest business date</option>
+          {days.map(day => <option key={day.date} value={day.date}>{day.date} · {formatMoney(amount(day))}</option>)}
+        </select>
+      </label>
+      <div className="revenue-date-buttons" aria-label="Browse business dates" role="group">
+        <button type="button" className="secondary-button" aria-label="Previous business date" disabled={selectedIndex === 0} onClick={() => setChosenDate(days[selectedIndex - 1].date)}>←</button>
+        <button type="button" className="secondary-button" aria-label="Next business date" disabled={selectedIndex === days.length - 1} onClick={() => setChosenDate(days[selectedIndex + 1].date)}>→</button>
+      </div>
+    </div>
   </section>;
 }

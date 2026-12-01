@@ -91,3 +91,22 @@ td .preview-status { display: inline-block; }
   .product-header nav { gap: 12px; }
   .product-workflows { padding-bottom: 35px; }
 }
+
+.product-hero {
+  background: radial-gradient(ellipse at 76% 45%, #ddecfa 0, transparent 63%);
+}
+.product-button, .workflow-options button {
+  transition: background-color 160ms ease, border-color 160ms ease, box-shadow 160ms ease;
+}
+.product-button:hover, .product-button:focus-visible { box-shadow: 0 4px 13px #0b386b30; }
+.workflow-options button:hover { border-color: var(--brand-blue); }
+@media (prefers-reduced-motion: no-preference) {
+  .workflow-description { animation: workflow-reveal 170ms ease-out; }
+  @keyframes workflow-reveal {
+    from { opacity: .65; transform: translateY(4px); }
+    to { opacity: 1; transform: translateY(0); }
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .product-button, .workflow-options button { transition: none; }
+}
