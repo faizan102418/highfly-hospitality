@@ -1,0 +1,132 @@
+"""Deposit-transfer acceptance matrix for the front-desk release.
+
+These integration tests use only the disposable PostgreSQL CI database.
+"""
+import unittest
+from datetime import date, timedelta
+from decimal import Decimal
+from uuid import uuid4
+
+from fastapi import HTTPException
+from pydantic import ValidationError
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from app.db import engine
+from app.models import BusinessDateState, DepositTransaction, Guest, Reservation, Role, Room, RoomType, User, Folio
+from app.pms_core import Stay
+from app.phase_a_workflows import (
+    DepositRequest,
+    DepositTransfer,
+    deposit_balance,
+    receive_deposit,
+    transfer_deposit,
+)
+from app.tenancy import PropertyUserAccess
+from tenant_test_support import ensure_test_property
+
+
+class DepositTransferReleaseMatrixTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        if engine.dialect.name != "postgresql":
+            raise unittest.SkipTest("HMS_DATABASE_URL is not PostgreSQL")
+
+    def make_context(self, db, suffix=None):
+        suffix = suffix or uuid4().hex[:10]
+        property_ = ensure_test_property(db)
+        if db.scalar(select(BusinessDateState.id).where(BusinessDateState.property_id == property_.id)) is None:
+            db.add(BusinessDateState(property_id=property_.id, current_business_date=date.today()))
+            db.flush()
+        role = db.scalar(select(Role).where(Role.name == "admin"))
+        if role is None:
+            role = Role(name="admin")
+            db.add(role)
+            db.flush()
+        user = User(username=f"deposit-transfer-{suffix}", password_hash="test", role_id=role.id)
+        db.add(user)
+        db.flush()
+        db.add(PropertyUserAccess(
+            user_id=user.id, property_id=property_.id,
+            access_scope="property", is_primary=True,
+        ))
+        room_type = RoomType(
+            property_id=property_.id, name=f"Transfer type {suffix}",
+            base_rate=Decimal("100.00"),
+        )
+        db.add(room_type)
+        db.flush()
+
+        def make_stay(label):
+            guest = Guest(property_id=property_.id, full_name=f"Transfer {label} {suffix}")
+            db.add(guest)
+            db.flush()
+            room = Room(
+                property_id=property_.id, number=f"{label}-{suffix}",
+                room_type_id=room_type.id, status="reserved",
+            )
+            db.add(room)
+            db.flush()
+            reservation = Reservation(
+                property_id=property_.id, guest_id=guest.id,
+                check_in=date.today(), check_out=date.today() + timedelta(days=1),
+                status="reserved",
+            )
+            db.add(reservation)
+            db.flush()
+            folio = Folio(reservation_id=reservation.id, status="open")
+            stay = Stay(
+                reservation_id=reservation.id, room_id=room.id, guest_id=guest.id,
+                status="reserved", check_in=reservation.check_in,
+                check_out=reservation.check_out, agreed_rate=Decimal("100.00"),
+            )
+            db.add_all([folio, stay])
+            db.flush()
+            return stay, reservation, folio
+
+        source, source_reservation, source_folio = make_stay("SRC")
+        target, target_reservation, target_folio = make_stay("DST")
+        db.commit()
+        return {
+            "property": property_, "user": user,
+            "source": source, "target": target,
+            "source_reservation": source_reservation,
+            "target_reservation": target_reservation,
+            "source_folio": source_folio, "target_folio": target_folio,
+        }
+
+    def receive(self, db, stay, user, amount):
+        return receive_deposit(
+            stay.id,
+            DepositRequest(amount=Decimal(amount), payment_method="cash"),
+            db, user,
+        )
+
+    def test_transfer_moves_exact_amount_between_different_stays(self):
+        with Session(engine) as db:
+            ctx = self.make_context(db)
+            self.receive(db, ctx["source"], ctx["user"], "100.00")
+            result = transfer_deposit(
+                ctx["source"].id,
+                DepositTransfer(target_stay_id=ctx["target"].id, amount=Decimal("35.00")),
+                db, ctx["user"],
+            )
+            self.assertEqual(Decimal(result["transferred"]), Decimal("35.00"))
+            self.assertEqual(Decimal(result["source_balance"]), Decimal("65.00"))
+            self.assertEqual(Decimal(result["target_balance"]), Decimal("35.00"))
+            rows = db.scalars(select(DepositTransaction).where(
+                DepositTransaction.stay_id.in_([ctx["source"].id, ctx["target"].id])
+            )).all()
+            self.assertEqual(
+                {(row.stay_id, row.transaction_type, Decimal(row.amount)) for row in rows},
+                {
+                    (ctx["source"].id, "received", Decimal("100.00")),
+                    (ctx["source"].id, "transfer_out", Decimal("35.00")),
+                    (ctx["target"].id, "transfer_in", Decimal("35.00")),
+                },
+            )
+            db.rollback()
+
+
+if __name__ == "__main__":
+    unittest.main()
