@@ -17,6 +17,7 @@ from app.models import BusinessDateState, DepositTransaction, FinancialTransacti
 from app.pms_core import Stay
 from app.phase_a_workflows import (
     DepositRequest,
+    DepositApply,
     DepositTransfer,
     deposit_balance,
     receive_deposit,
@@ -286,7 +287,7 @@ if __name__ == "__main__":
             transfer_deposit(ctx["source"].id, DepositTransfer(
                 target_stay_id=ctx["target"].id, amount=Decimal("18.00"),
             ), db, ctx["user"])
-            result = apply_deposit(ctx["target"].id, DepositRequest(
+            result = apply_deposit(ctx["target"].id, DepositApply(
                 amount=Decimal("8.00"),
             ), db, ctx["user"])
             self.assertEqual(Decimal(result["balance"]), Decimal("10.00"))
@@ -294,4 +295,24 @@ if __name__ == "__main__":
             self.assertIsNotNone(payment)
             self.assertEqual(Decimal(payment.amount), Decimal("8.00"))
             self.assertEqual(payment.method, "deposit")
+            db.rollback()
+
+    def test_transfer_to_closed_folio_stay_can_be_refunded_but_not_applied(self):
+        with Session(engine) as db:
+            ctx = self.make_context(db)
+            self.receive(db, ctx["source"], ctx["user"], "20.00")
+            transfer_deposit(ctx["source"].id, DepositTransfer(
+                target_stay_id=ctx["target"].id, amount=Decimal("10.00"),
+            ), db, ctx["user"])
+            ctx["target_folio"].status = "closed"
+            db.commit()
+            with self.assertRaises(HTTPException) as rejected:
+                apply_deposit(ctx["target"].id, DepositApply(
+                    amount=Decimal("5.00"),
+                ), db, ctx["user"])
+            self.assertEqual(rejected.exception.status_code, 409)
+            self.assertEqual(deposit_balance(db, ctx["target"].id), Decimal("10.00"))
+            self.assertEqual(db.scalar(select(Payment.id).where(
+                Payment.folio_id == ctx["target_folio"].id
+            )), None)
             db.rollback()
