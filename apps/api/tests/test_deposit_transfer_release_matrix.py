@@ -142,3 +142,14 @@ if __name__ == "__main__":
             self.assertEqual(Decimal(result["target_balance"]), Decimal("40.00"))
             self.assertEqual(deposit_balance(db, ctx["source"].id), Decimal("0.00"))
             db.rollback()
+
+    def test_partial_transfer_preserves_unmoved_source_balance(self):
+        with Session(engine) as db:
+            ctx = self.make_context(db)
+            self.receive(db, ctx["source"], ctx["user"], "99.99")
+            result = transfer_deposit(ctx["source"].id, DepositTransfer(
+                target_stay_id=ctx["target"].id, amount=Decimal("0.01"),
+            ), db, ctx["user"])
+            self.assertEqual(Decimal(result["source_balance"]), Decimal("99.98"))
+            self.assertEqual(Decimal(result["target_balance"]), Decimal("0.01"))
+            db.rollback()
