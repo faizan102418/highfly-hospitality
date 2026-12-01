@@ -183,3 +183,17 @@ if __name__ == "__main__":
             self.assertEqual(deposit_balance(db, ctx["target"].id), Decimal("0.00"))
             self.assertEqual(db.scalar(select(DepositTransaction.id).order_by(DepositTransaction.id.desc())), before)
             db.rollback()
+
+    def test_transfer_to_same_stay_is_rejected_without_rows(self):
+        with Session(engine) as db:
+            ctx = self.make_context(db)
+            self.receive(db, ctx["source"], ctx["user"], "20.00")
+            before = db.scalar(select(DepositTransaction.id).order_by(DepositTransaction.id.desc()))
+            with self.assertRaises(HTTPException) as rejected:
+                transfer_deposit(ctx["source"].id, DepositTransfer(
+                    target_stay_id=ctx["source"].id, amount=Decimal("5.00"),
+                ), db, ctx["user"])
+            self.assertEqual(rejected.exception.status_code, 400)
+            self.assertEqual(db.scalar(select(DepositTransaction.id).order_by(DepositTransaction.id.desc())), before)
+            self.assertEqual(deposit_balance(db, ctx["source"].id), Decimal("20.00"))
+            db.rollback()
