@@ -116,5 +116,53 @@ class FolioItemCorrectionTests(unittest.TestCase):
         self.assertEqual(self._guest_receivable_net([tx.id for tx in replacement_transactions]), Decimal("82.50"))
 
 
+    def test_invalid_correction_preserves_original_postings_and_folio_balance(self):
+        from fastapi import HTTPException
+
+        item = self._food_item()
+        before = folio_ledger_summary(self.db, 1)
+        with self.assertRaises(HTTPException) as rejected:
+            correct_folio_item(
+                1,
+                item.id,
+                FolioItemCorrection(
+                    description="Invalid replacement",
+                    category="food",
+                    quantity=1,
+                    unit_price=Decimal("10.00"),
+                    discount=Decimal("10.01"),
+                    reason="Must fail before reversal",
+                ),
+                self.db,
+                self.db.get(User, 1),
+            )
+        self.assertEqual(rejected.exception.status_code, 400)
+        self.assertEqual([tx.status for tx in self._item_transactions(item.id)], ["posted", "posted", "posted"])
+        after = folio_ledger_summary(self.db, 1)
+        self.assertEqual(after.total, before.total)
+        self.assertEqual(after.balance, before.balance)
+        self.assertEqual(
+            self.db.scalar(select(FolioItem.id).where(FolioItem.folio_id == 1, FolioItem.id != item.id)),
+            None,
+        )
+
+    def test_reversing_same_folio_item_twice_is_rejected_without_second_reversal(self):
+        from fastapi import HTTPException
+
+        item = self._food_item()
+        first = reverse_folio_item(1, item.id, "One-time correction", self.db, self.db.get(User, 1))
+        self.assertEqual(first.action, "reversed")
+        reversed_ids = list(first.reversed_transaction_ids)
+        with self.assertRaises(HTTPException) as repeated:
+            reverse_folio_item(1, item.id, "Duplicate correction", self.db, self.db.get(User, 1))
+        self.assertEqual(repeated.exception.status_code, 409)
+        self.assertEqual([tx.status for tx in self._item_transactions(item.id)], ["reversed", "reversed", "reversed"])
+        self.assertEqual(
+            [tx.id for tx in self._item_transactions(item.id)],
+            reversed_ids,
+        )
+        self.assertEqual(folio_ledger_summary(self.db, 1).balance, Decimal("0.00"))
+
+
 if __name__ == "__main__":
     unittest.main()
