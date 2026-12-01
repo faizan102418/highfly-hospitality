@@ -212,3 +212,9 @@ if __name__ == "__main__":
             self.assertEqual(rejected.exception.status_code, 400)
             self.assertEqual(db.scalar(select(DepositTransaction.id).order_by(DepositTransaction.id.desc())), before)
             db.rollback()
+
+    def test_transfer_payload_rejects_zero_and_negative_amounts(self):
+        for amount in (Decimal("0.00"), Decimal("-0.01")):
+            with self.subTest(amount=amount):
+                with self.assertRaises(ValidationError):
+                    DepositTransfer(target_stay_id=123, amount=amount)
