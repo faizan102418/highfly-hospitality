@@ -316,3 +316,18 @@ if __name__ == "__main__":
                 Payment.folio_id == ctx["target_folio"].id
             )), None)
             db.rollback()
+
+    def test_transfer_changes_deposit_liability_without_creating_folio_payment(self):
+        with Session(engine) as db:
+            ctx = self.make_context(db)
+            self.receive(db, ctx["source"], ctx["user"], "25.00")
+            transactions_before = db.scalar(select(func.count(FinancialTransaction.id)))
+            payments_before = db.scalar(select(func.count(Payment.id)))
+            transfer_deposit(ctx["source"].id, DepositTransfer(
+                target_stay_id=ctx["target"].id, amount=Decimal("10.00"),
+            ), db, ctx["user"])
+            self.assertEqual(db.scalar(select(func.count(FinancialTransaction.id))), transactions_before)
+            self.assertEqual(db.scalar(select(func.count(Payment.id))), payments_before)
+            self.assertEqual(ctx["source_folio"].status, "open")
+            self.assertEqual(ctx["target_folio"].status, "open")
+            db.rollback()
