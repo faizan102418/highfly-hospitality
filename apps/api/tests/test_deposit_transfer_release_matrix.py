@@ -398,3 +398,9 @@ if __name__ == "__main__":
     def test_transfer_payload_rejects_subcent_amounts(self):
         with self.assertRaises(ValidationError):
             DepositTransfer(target_stay_id=456, amount=Decimal("0.001"))
+
+    def test_receive_and_apply_payloads_reject_subcent_amounts(self):
+        with self.assertRaises(ValidationError):
+            DepositRequest(amount=Decimal("0.001"))
+        with self.assertRaises(ValidationError):
+            DepositApply(amount=Decimal("0.001"))
