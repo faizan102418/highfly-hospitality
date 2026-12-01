@@ -10,6 +10,7 @@ import PMSLayout, { Brand, type PMSView } from './PMSLayout';
 import './hospitality.css';
 import ReservationsPMSView from './ReservationsPMSView';
 import FrontDeskPMSView from './FrontDeskPMSView';
+import DashboardRevenueChart, { type RevenueDay } from './DashboardRevenueChart';
 
 type User = { id: number; username: string; role: string };
 type Dashboard = { business_date: string; total_rooms: number; available_rooms: number; reserved_rooms: number; occupied_rooms: number; dirty_rooms: number; out_of_order_rooms: number; arrivals_today: number; departures_today: number; in_house_guests: number };
@@ -23,7 +24,6 @@ type BillingSummary = { folio_id: number; reservation_id: number; guest_name: st
 type ManagementReport = { business_date: string; rooms: { total: number; out_of_order: number; available_room_nights: number }; occupancy: { occupied_room_nights: number; occupancy_rate: number; checked_in_guests: number; arrivals: number; departures: number }; revenue: { room: number; total: number; adr: number; revpar: number }; finance: { reconciliation_status: string; revenue_difference: number; cash_difference: number; ledger_balanced: boolean }; receivables: { outstanding: number }; period: { posting_open: boolean } };
 type DashboardFinance = { payments_received: number; payments_refunded: number; payments_net: number; payment_breakdown: { method: string; amount: number; received: number; refunded: number }[] };
 type DashboardClosingPack = { report: { revenue: { room: number; gross: number }; payments: Record<string, number>; outstanding: number; occupancy: { total_rooms: number; occupied_rooms: number }; finance?: { reconciliation_status?: string } } };
-type DashboardHistoryDay = { date: string; occupancy: number; room_revenue: number | null; adr: number | null; revpar: number | null; total_revenue: number; payments: number; outstanding: number; closed: boolean };
 type AuthMode = 'login' | 'bootstrap';
 type View = PMSView;
 type ApiError = Error & { status?: number; authToken?: string | null };
@@ -87,19 +87,7 @@ function formatDashboardDate(value: string) {
   return new Intl.DateTimeFormat('en-GB', { day: '2-digit', month: 'short', timeZone: 'UTC' }).format(new Date(Date.UTC(year, month - 1, day)));
 }
 
-function previousBusinessDates(endDate: string, count: number) {
-  const [year, month, day] = endDate.split('-').map(Number);
-  const cursor = new Date(Date.UTC(year, month - 1, day));
-  const dates: string[] = [];
-  for (let i = count - 1; i >= 0; i -= 1) {
-    const d = new Date(cursor);
-    d.setUTCDate(cursor.getUTCDate() - i);
-    dates.push(d.toISOString().slice(0, 10));
-  }
-  return dates;
-}
-
-function DashboardView({ dashboard, management, finance, history, rooms, roomTypes, selectedDate, historicalPack, reservations, frontDesk, onSelectDate }: { dashboard: Dashboard | null; management: ManagementReport | null; finance: DashboardFinance | null; history: DashboardHistoryDay[]; rooms: Room[]; roomTypes: RoomType[]; selectedDate: string | null; historicalPack: DashboardClosingPack | null; reservations: Reservation[]; frontDesk: FrontDeskData; onSelectDate: (value: string) => Promise<void> }) {
+function DashboardView({ dashboard, management, finance, history, trendFailed, canViewRevenue, rooms, roomTypes, selectedDate, historicalPack, reservations, frontDesk }:  { dashboard: Dashboard | null; management: ManagementReport | null; finance: DashboardFinance | null; history: RevenueDay[]; trendFailed: boolean; canViewRevenue: boolean; rooms: Room[]; roomTypes: RoomType[]; selectedDate: string | null; historicalPack: DashboardClosingPack | null; reservations: Reservation[]; frontDesk: FrontDeskData }) {
   const historical = Boolean(selectedDate && dashboard && selectedDate !== dashboard.business_date);
   const report = historicalPack?.report;
   const typeById = useMemo(() => new Map(roomTypes.map(t => [t.id, t])), [roomTypes]);
@@ -113,7 +101,7 @@ function DashboardView({ dashboard, management, finance, history, rooms, roomTyp
     ? paymentRows.map((row, index) => { const start = paymentOffset; paymentOffset += (Math.max(0, row.amount) / paymentTotal) * 100; return `var(--chart-${Math.min(index, 5) + 1}) ${start.toFixed(2)}% ${paymentOffset.toFixed(2)}%`; }).join(', ')
     : 'var(--chart-muted) 0 100%';
   let roomOffset = 0;
-  const roomColors: Record<string, string> = { occupied: '#3B82F6', available: '#E2E8F0', reserved: '#F59E0B', dirty: '#64748B', out_of_order: '#DC2626' };
+  const roomColors: Record<string, string> = { occupied: '#1669ad', available: '#35b7bd', reserved: '#e4a242', dirty: '#8190a4', out_of_order: '#c45356' };
   const roomChartCounts = statusCounts;
   const roomTotal = Math.max(0, roomChartCounts.reduce((sum, row) => sum + row.count, 0));
   const roomGradient = roomTotal > 0
@@ -122,14 +110,10 @@ function DashboardView({ dashboard, management, finance, history, rooms, roomTyp
   const occupied = historical ? Number(report?.occupancy?.occupied_rooms || 0) : Number(management?.occupancy.occupied_room_nights ?? dashboard?.occupied_rooms ?? 0);
   const totalRooms = historical ? Number(report?.occupancy?.total_rooms || 0) : Number(management?.rooms.total ?? dashboard?.total_rooms ?? rooms.length);
   const occupancy = totalRooms ? (occupied / totalRooms) * 100 : 0;
-  const selectedHistory = history.find(day => day.date === selectedDate);
   const currentReservations = reservations.filter(r => r.status !== 'cancelled');
   const arrivals = historical ? [] : frontDesk.arrivals;
   const departures = historical ? [] : frontDesk.departures;
   const inHouse = historical ? [] : frontDesk.in_house;
-  const chartMaxRevenue = Math.max(1, ...history.map(item => item.total_revenue));
-  const revenuePoints = history.map((day, index) => ({ ...day, x: history.length === 1 ? 50 : 10 + (index / (history.length - 1)) * 80, y: 92 - (Math.max(0, day.total_revenue) / chartMaxRevenue) * 72 }));
-  const revenuePath = revenuePoints.map((point, index) => `${index ? 'L' : 'M'} ${point.x} ${point.y}`).join(' ');
   const kpis = historical
     ? [['Occupancy', `${occupancy.toFixed(1)}%`], ['Room revenue', Number(report?.revenue?.room || 0).toFixed(2)], ['Average daily rate', occupied ? (Number(report?.revenue?.room || 0) / occupied).toFixed(2) : '—'], ['Revenue per available room', totalRooms ? (Number(report?.revenue?.room || 0) / totalRooms).toFixed(2) : '—'], ['Payments received', Number(report?.payments?.total || 0).toFixed(2)], ['Outstanding', Number(report?.outstanding || 0).toFixed(2)]]
     : [['Occupancy', `${occupancy.toFixed(1)}%`], ['Room revenue', management ? Number(management.revenue.room).toFixed(2) : '—'], ['Average daily rate', management ? Number(management.revenue.adr).toFixed(2) : '—'], ['Revenue per available room', management ? Number(management.revenue.revpar).toFixed(2) : '—'], ['Payments received', finance ? Number(finance.payments_received).toFixed(2) : '—'], ['Outstanding', management ? Number(management.receivables.outstanding).toFixed(2) : '—']];
@@ -142,24 +126,13 @@ function DashboardView({ dashboard, management, finance, history, rooms, roomTyp
     {historical && <div className="dashboard-history-banner"><strong>Closed business date</strong><span>Showing archived figures from daily closing.</span></div>}
     <section className="dashboard-kpi-grid">{kpis.map(([name, value]) => <article className="dashboard-kpi" key={name as string}><span>{name}</span><strong>{value}</strong></article>)}</section>
 
-    <section className="dashboard-main-grid">
-      <section className="panel dashboard-line-panel dashboard-revenue-card">
-        <div className="panel-head"><div><p className="muted">Actual hotel history</p><h2>Revenue performance</h2></div><span>Last 5 business dates</span></div>
-        {history.length ? <div className="dashboard-line-chart"><svg viewBox="0 0 100 100" role="img" aria-label="Five-day total revenue trend">
-          <line x1="10" y1="20" x2="90" y2="20" className="chart-grid-line" /><line x1="10" y1="56" x2="90" y2="56" className="chart-grid-line" /><line x1="10" y1="92" x2="90" y2="92" className="chart-axis-line" />
-          <path d={revenuePath} className="chart-line revenue-line" />
-          {revenuePoints.map(point => <circle key={point.date} cx={point.x} cy={point.y} r={point.date === selectedDate ? 2.7 : 2.1} className={point.date === selectedDate ? 'chart-point revenue-point selected' : 'chart-point revenue-point'} onClick={() => void onSelectDate(point.date)}><title>{`${formatDashboardDate(point.date)} · Revenue PKR ${Number(point.total_revenue).toLocaleString('en-PK')} · Occupancy ${point.occupancy.toFixed(1)}% · ${point.closed ? 'Closed' : 'Open'}`}</title></circle>)}
-        </svg>
-        <div className="line-chart-labels">{history.map(day => <button type="button" key={day.date} className={day.date === selectedDate ? 'selected' : ''} onClick={() => void onSelectDate(day.date)}><span>{formatDashboardDate(day.date)}</span><small>PKR {Number(day.total_revenue).toLocaleString('en-PK', { maximumFractionDigits: 0 })}</small></button>)}</div>
-        <div className="dashboard-chart-detail">{selectedHistory ? <><div><span>{formatDashboardDate(selectedHistory.date)}</span><strong>PKR {Number(selectedHistory.total_revenue).toLocaleString('en-PK', { maximumFractionDigits: 0 })}</strong></div><div><span>Occupancy</span><strong>{selectedHistory.occupancy.toFixed(1)}%</strong></div><div><span>Status</span><strong>{selectedHistory.closed ? 'Closed' : 'Open'}</strong></div></> : <p className="muted">Select a business date to inspect its details.</p>}</div>
-        </div> : <p className="muted">Historical dashboard data is loading…</p>}
-        <div className="chart-legend"><span><i className="legend-dot revenue" />Total revenue</span><span className="chart-legend-note">Historical values come from Daily Closing packs when available.</span></div>
-      </section>
+    <section className={`dashboard-main-grid dashboard-insights ${canViewRevenue ? '' : 'dashboard-insights-single'}`}>
+      {canViewRevenue && <DashboardRevenueChart days={history} failed={trendFailed} />}
 
       <section className="panel dashboard-ops-card">
         <div className="panel-head"><div><p className="muted">{historical ? 'Archived performance' : 'Today at a glance'}</p><h2>{historical ? 'Closing snapshot' : 'Operations'}</h2></div><span>{historical ? 'Closed' : dashboard?.business_date || '—'}</span></div>
         {!historical && <div className="dashboard-room-pie-layout">
-          <div className="dashboard-pie dashboard-room-pie" style={{ background: `conic-gradient(${roomGradient})` }} aria-label="Room status distribution pie chart" />
+          <div className="dashboard-pie dashboard-room-pie" style={{ background: `conic-gradient(${roomGradient})` }} role="img" aria-label={`Room status across ${roomTotal} rooms. See the adjoining legend for counts.`}><span className="dashboard-donut-label"><strong>{roomTotal}</strong><small>rooms</small></span></div>
           <div className="dashboard-pie-list">
             {roomChartCounts.map(row => <div key={row.status}><span><i className="legend-dot" style={{ background: roomColors[row.status] }} />{roomLabel(row.status)}</span><strong>{row.count}</strong></div>)}
           </div>
@@ -179,7 +152,7 @@ function DashboardView({ dashboard, management, finance, history, rooms, roomTyp
 
       <section className="panel"><div className="panel-head"><div><p className="muted">Front desk</p><h2>Today's arrivals</h2></div><span>{arrivals.length}</span></div>{arrivals.length ? <div className="dashboard-list">{arrivals.map(r => <div key={r.id}><div><strong>{reservationGuest(r)}</strong><span>Room {reservationRooms(r)}</span><small className={r.status === 'checked_in' ? 'dashboard-arrival-status checked-in' : 'dashboard-arrival-status'}>{r.status === 'checked_in' ? 'Checked in' : 'Expected arrival'}</small></div><b>{r.check_in}</b></div>)}</div> : <p className="muted">No arrivals recorded for this business date.</p>}<div className="dashboard-mini-stats"><span>Departures <strong>{departures.length}</strong></span><span>In house <strong>{inHouse.length}</strong></span><span>Reservations <strong>{currentReservations.length}</strong></span></div></section>
 
-      <section className="panel"><div className="panel-head"><div><p className="muted">Cashier</p><h2>Payment mix</h2></div><span>Posted</span></div><div className="dashboard-pie-layout"><div className="dashboard-pie" style={{ background: `conic-gradient(${paymentGradient})` }} aria-label="Payment mix pie chart" /><div className="dashboard-pie-list">{paymentRows.length ? paymentRows.map((row, index) => <div key={row.method}><span><i className={`legend-dot chart-${Math.min(index, 5) + 1}`} />{row.method.replace(/_/g, ' ')}</span><strong>PKR {Number(row.amount).toLocaleString('en-PK')}</strong></div>) : <p className="muted">No posted payment activity for this business date.</p>}</div></div><div className="cashier-summary-grid dashboard-cashier-summary-grid"><div><span>Received</span><strong>PKR {finance ? Number(finance.payments_received).toLocaleString('en-PK') : '—'}</strong></div><div><span>Refunded</span><strong>PKR {finance ? Number(finance.payments_refunded).toLocaleString('en-PK') : '—'}</strong></div><div><span>Net posted</span><strong>PKR {finance ? Number(finance.payments_net).toLocaleString('en-PK') : '—'}</strong></div><div><span>Outstanding</span><strong>PKR {management ? Number(management.receivables.outstanding).toLocaleString('en-PK') : '—'}</strong></div></div></section>
+      <section className="panel"><div className="panel-head"><div><p className="muted">Cashier</p><h2>Payment mix</h2></div><span>Posted</span></div><div className="dashboard-pie-layout"><div className="dashboard-pie" style={{ background: `conic-gradient(${paymentGradient})` }} role="img" aria-label="Share of positive net payments by method. See the adjoining legend for amounts." /><div className="dashboard-pie-list">{paymentRows.length ? paymentRows.map((row, index) => <div key={row.method}><span><i className={`legend-dot chart-${Math.min(index, 5) + 1}`} />{row.method.replace(/_/g, ' ')}</span><strong>PKR {Number(row.amount).toLocaleString('en-PK')}</strong></div>) : <p className="muted">No posted payment activity for this business date.</p>}</div></div><div className="cashier-summary-grid dashboard-cashier-summary-grid"><div><span>Received</span><strong>PKR {finance ? Number(finance.payments_received).toLocaleString('en-PK') : '—'}</strong></div><div><span>Refunded</span><strong>PKR {finance ? Number(finance.payments_refunded).toLocaleString('en-PK') : '—'}</strong></div><div><span>Net posted</span><strong>PKR {finance ? Number(finance.payments_net).toLocaleString('en-PK') : '—'}</strong></div><div><span>Outstanding</span><strong>PKR {management ? Number(management.receivables.outstanding).toLocaleString('en-PK') : '—'}</strong></div></div></section>
     </section>}
 
     {!historical && <section className="dashboard-two-grid">
@@ -423,8 +396,14 @@ function RoomsView({ user, rooms, setRooms, roomTypes, onRefresh }: { user: User
   </section>;
 }
 function App() {
-  const [user, setUser] = useState<User | null>(null); const [management, setManagement] = useState<ManagementReport | null>(null); const [dashboardFinance, setDashboardFinance] = useState<DashboardFinance | null>(null); const [dashboardDate, setDashboardDate] = useState<string | null>(null); const [dashboardHistoricalPack, setDashboardHistoricalPack] = useState<DashboardClosingPack | null>(null); const [dashboardHistory, setDashboardHistory] = useState<DashboardHistoryDay[]>([]); const [authMode, setAuthMode] = useState<AuthMode>('login'); const [checking, setChecking] = useState(true); const [dashboard, setDashboard] = useState<Dashboard | null>(null); const [rooms, setRooms] = useState<Room[]>([]); const [roomTypes, setRoomTypes] = useState<RoomType[]>([]); const [guests, setGuests] = useState<Guest[]>([]); const [reservations, setReservations] = useState<Reservation[]>([]); const [frontDesk, setFrontDesk] = useState<FrontDeskData>({ arrivals: [], departures: [], in_house: [] }); const [billing, setBilling] = useState<BillingSummary[]>([]); const [view, setView] = useState<View>('Dashboard'); const [error, setError] = useState('');
+  const [user, setUser] = useState<User | null>(null); const [management, setManagement] = useState<ManagementReport | null>(null); const [dashboardFinance, setDashboardFinance] = useState<DashboardFinance | null>(null); const [dashboardDate, setDashboardDate] = useState<string | null>(null); const [dashboardHistoricalPack, setDashboardHistoricalPack] = useState<DashboardClosingPack | null>(null); const [dashboardHistory, setDashboardHistory] = useState<RevenueDay[]>([]); const [authMode, setAuthMode] = useState<AuthMode>('login'); const [checking, setChecking] = useState(true); const [dashboard, setDashboard] = useState<Dashboard | null>(null); const [rooms, setRooms] = useState<Room[]>([]); const [roomTypes, setRoomTypes] = useState<RoomType[]>([]); const [guests, setGuests] = useState<Guest[]>([]); const [reservations, setReservations] = useState<Reservation[]>([]); const [frontDesk, setFrontDesk] = useState<FrontDeskData>({ arrivals: [], departures: [], in_house: [] }); const [billing, setBilling] = useState<BillingSummary[]>([]); const [view, setView] = useState<View>('Dashboard'); const [error, setError] = useState('');
   const refreshGeneration = useRef(0);
+  const pendingRefreshes = useRef(0);
+  const archiveRequest = useRef(0);
+  const [lastDashboardRefresh, setLastDashboardRefresh] = useState<Date>();
+  const [dashboardRefreshFailed, setDashboardRefreshFailed] = useState(false);
+  const [trendFailed, setTrendFailed] = useState(false);
+  const canViewRevenue = user?.role === 'admin' || user?.role === 'reception';
   const [propertyName, setPropertyName] = useState<string>();
   const [databaseBackupsEnabled, setDatabaseBackupsEnabled] = useState(false);
   const visibleModules = user?.role === 'admin' ? modules.filter(module => module !== 'Backup' || databaseBackupsEnabled) : user?.role === 'reception' ? modules.filter(module => module !== 'Backup') : modules.filter(module => module !== 'Billing' && module !== 'Reports' && module !== 'Backup');
@@ -442,63 +421,42 @@ function App() {
     return false;
   }
 
-  async function refresh() {
+  async function refresh(background = false) {
+    if (background && pendingRefreshes.current) return;
     const generation = ++refreshGeneration.current;
     const refreshToken = localStorage.getItem(TOKEN_KEY);
     if (!refreshToken || !user) return;
 
+    pendingRefreshes.current += 1;
     try {
-      const [d, r, rt, g, rs, fd] = await Promise.all([
-        api<Dashboard>('/api/dashboard'), api<Room[]>('/api/rooms'), api<RoomType[]>('/api/room-types'), api<Guest[]>('/api/guests'), api<Reservation[]>('/api/reservations'), api<FrontDeskData>('/api/front-desk')
+      const [d, r, fd, inventory] = await Promise.all([
+        api<Dashboard>('/api/dashboard'),
+        api<Room[]>('/api/rooms'),
+        api<FrontDeskData>('/api/front-desk'),
+        background ? null : Promise.all([api<RoomType[]>('/api/room-types'), api<Guest[]>('/api/guests'), api<Reservation[]>('/api/reservations')]),
       ]);
 
       if (!isCurrentSession(refreshToken, generation)) return;
 
-      setDashboard(d); setRooms(sortRooms(r)); setRoomTypes(rt); setGuests(g); setReservations(rs); setFrontDesk(fd);
+      setDashboard(d); setRooms(sortRooms(r)); setFrontDesk(fd);
+      if (inventory) {
+        const [rt, g, rs] = inventory;
+        setRoomTypes(rt); setGuests(g); setReservations(rs);
+      }
 
-      if (user.role === 'admin' || user.role === 'reception') {
-        const [managementData, reportData] = await Promise.all([
+      if (canViewRevenue) {
+        const [managementData, reportData, historyRows] = await Promise.all([
           api<ManagementReport>('/api/reports/management'),
-          api<any>('/api/reports/summary?from_date=' + d.business_date + '&to_date=' + d.business_date),
+          api<{ revenue: DashboardFinance; payment_breakdown: DashboardFinance['payment_breakdown'] }>(`/api/reports/summary?from_date=${d.business_date}&to_date=${d.business_date}`),
+          api<RevenueDay[]>('/api/reports/dashboard-trend').catch((err: ApiError) => {
+            if (err.status === 401) throw err;
+            return null;
+          }),
         ]);
         if (!isCurrentSession(refreshToken, generation)) return;
         setManagement(managementData);
-        const historyDates = previousBusinessDates(d.business_date, 5);
-        const historyRows = await Promise.all(historyDates.map(async date => {
-          const liveReport = await api<any>(`/api/reports/summary?from_date=${date}&to_date=${date}`);
-          try {
-            const pack = await api<DashboardClosingPack>(`/api/night-audit/pack/${date}/daily-closing.json`);
-            const p = pack.report;
-            const roomsSold = Number(p.occupancy?.occupied_rooms || 0);
-            const roomsTotal = Math.max(0, Number(p.occupancy?.total_rooms || 0));
-            const roomRevenue = Number(p.revenue?.room || 0);
-            return {
-              date,
-              occupancy: roomsTotal ? (roomsSold / roomsTotal) * 100 : 0,
-              room_revenue: roomRevenue,
-              adr: roomsSold ? roomRevenue / roomsSold : 0,
-              revpar: roomsTotal ? roomRevenue / roomsTotal : 0,
-              total_revenue: Number(p.revenue?.gross || 0),
-              payments: Number(p.payments?.total || 0),
-              outstanding: Number(p.outstanding || 0),
-              closed: true,
-            } satisfies DashboardHistoryDay;
-          } catch {
-            return {
-              date,
-              occupancy: Number(liveReport.rooms?.occupancy_rate || 0),
-              room_revenue: date === d.business_date ? Number(managementData.revenue?.room || 0) : null,
-              adr: date === d.business_date ? Number(managementData.revenue?.adr || 0) : null,
-              revpar: date === d.business_date ? Number(managementData.revenue?.revpar || 0) : null,
-              total_revenue: Number(liveReport.revenue?.gross || liveReport.revenue?.net || 0),
-              payments: Number(liveReport.revenue?.payments_received || 0),
-              outstanding: Number(liveReport.revenue?.outstanding_balance || 0),
-              closed: false,
-            } satisfies DashboardHistoryDay;
-          }
-        }));
-        if (!isCurrentSession(refreshToken, generation)) return;
-        setDashboardHistory(historyRows);
+        setTrendFailed(historyRows === null);
+        if (historyRows) setDashboardHistory(historyRows);
 
         setDashboardFinance({
           payments_received: Number(reportData.revenue?.payments_received || 0),
@@ -510,13 +468,13 @@ function App() {
         setManagement(null); setDashboardFinance(null);
       }
 
-      if (user.role === 'admin' || user.role === 'reception') {
+      if (!background && canViewRevenue) {
         const billingData = await api<BillingSummary[]>('/api/billing');
         if (!isCurrentSession(refreshToken, generation)) return;
         setBilling(billingData);
-      } else {
-        setBilling([]);
       }
+      setDashboardRefreshFailed(false);
+      setLastDashboardRefresh(new Date());
     } catch (err) {
       const apiError = err as ApiError;
       if (apiError.status === 401) {
@@ -524,7 +482,11 @@ function App() {
         if (cleared && localStorage.getItem(TOKEN_KEY) === null) logout();
         return;
       }
-      throw err;
+      if (!isCurrentSession(refreshToken, generation)) return;
+      setDashboardRefreshFailed(true);
+      if (!background) throw err;
+    } finally {
+      pendingRefreshes.current -= 1;
     }
   }
 
@@ -558,6 +520,19 @@ function App() {
   }, [user]);
 
   useEffect(() => {
+    if (!user || view !== 'Dashboard') return;
+    const update = () => {
+      if (document.visibilityState === 'visible') void refresh(true);
+    };
+    const interval = window.setInterval(update, 30_000);
+    document.addEventListener('visibilitychange', update);
+    return () => {
+      window.clearInterval(interval);
+      document.removeEventListener('visibilitychange', update);
+    };
+  }, [user, view]);
+
+  useEffect(() => {
     if (!visibleModules.includes(view)) setView('Dashboard');
   }, [user?.role, databaseBackupsEnabled]);
 
@@ -581,27 +556,34 @@ function App() {
 
   async function selectDashboardDate(value: string) {
     if (!dashboard || !value || value > dashboard.business_date) return;
+    const request = ++archiveRequest.current;
     setError('');
-    if (value === dashboard.business_date) { setDashboardDate(value); setDashboardHistoricalPack(null); return; }
+    if (value === dashboard.business_date) { setDashboardDate(null); setDashboardHistoricalPack(null); return; }
     try {
       const pack = await api<DashboardClosingPack>(`/api/night-audit/pack/${value}/daily-closing.json`);
+      if (request !== archiveRequest.current) return;
       setDashboardDate(value);
       setDashboardHistoricalPack(pack);
     } catch (err) {
-      setDashboardHistoricalPack(null);
+      if (request !== archiveRequest.current) return;
       setError(err instanceof Error ? `No archived Daily Closing is available for ${formatDashboardDate(value)}.` : 'Unable to load historical dashboard data.');
     }
   }
 
   function returnDashboardToToday() {
     if (!dashboard) return;
-    setDashboardDate(dashboard.business_date);
+    archiveRequest.current += 1;
+    setDashboardDate(null);
     setDashboardHistoricalPack(null);
     setError('');
   }
 
   function logout() {
     refreshGeneration.current += 1;
+    archiveRequest.current += 1;
+    setLastDashboardRefresh(undefined);
+    setDashboardRefreshFailed(false);
+    setTrendFailed(false);
     localStorage.removeItem(TOKEN_KEY); setPropertyName(undefined); setDatabaseBackupsEnabled(false); setError(''); setView('Dashboard'); setUser(null); setDashboard(null); setManagement(null); setDashboardFinance(null); setDashboardDate(null); setDashboardHistoricalPack(null); setDashboardHistory([]); setRooms([]); setRoomTypes([]); setGuests([]); setReservations([]); setFrontDesk({ arrivals: [], departures: [], in_house: [] }); setBilling([]); setAuthMode('login');
   }
 
@@ -617,11 +599,15 @@ function App() {
       <section className="welcome dashboard-welcome">
         <h2>{currentBusinessDate ? (viewingArchive ? `Closed on ${formatDashboardDate(displayDate)}` : `Business date ${currentBusinessDate}`) : error ? 'Unable to load hotel data' : 'Loading hotel data…'}</h2>
         <div className="dashboard-date-controls">
+          <div className="dashboard-refresh-state">
+            <span className={dashboardRefreshFailed || trendFailed ? 'dashboard-sync-warning' : ''}>{dashboardRefreshFailed ? 'Automatic refresh delayed' : trendFailed ? 'Revenue trend update delayed' : 'Refreshes every 30 seconds'}</span>
+            {lastDashboardRefresh && <small>Last updated {lastDashboardRefresh.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit', second: '2-digit' })}</small>}
+          </div>
           <label>Business date<input type="date" value={displayDate} max={currentBusinessDate} onChange={e => void selectDashboardDate(e.target.value)} disabled={!dashboard} /></label>
           <label>Recent dates
             <select value={displayDate} onChange={e => void selectDashboardDate(e.target.value)} disabled={!dashboard}>
               <option value={currentBusinessDate || ''}>{currentBusinessDate ? `${formatDashboardDate(currentBusinessDate)} · Current` : '—'}</option>
-              {dashboardHistory.filter(day => day.date !== currentBusinessDate).reverse().map(day => <option key={day.date} value={day.date}>{formatDashboardDate(day.date)} · {day.closed ? 'Closed' : 'Open'}</option>)}
+              {dashboardHistory.filter(day => day.closed && day.date !== currentBusinessDate).reverse().map(day => <option key={day.date} value={day.date}>{formatDashboardDate(day.date)} · {day.closed ? 'Closed' : 'Open'}</option>)}
               {viewingArchive && !dashboardHistory.some(day => day.date === displayDate) && <option value={displayDate}>{formatDashboardDate(displayDate)} · Closed</option>}
             </select>
           </label>
@@ -637,7 +623,7 @@ function App() {
           <button type="button" onClick={() => setView('Rooms')}><span>Rooms available</span><strong>{dashboard.available_rooms}</strong><small>Room inventory <span aria-hidden="true">→</span></small></button>
         </div>
       </section>}
-      {dashboard && <DashboardView dashboard={dashboard} management={management} finance={dashboardFinance} history={dashboardHistory} rooms={rooms} roomTypes={roomTypes} selectedDate={dashboardDate} historicalPack={dashboardHistoricalPack} reservations={reservations} frontDesk={frontDesk} onSelectDate={selectDashboardDate} />}
+      {dashboard && <DashboardView dashboard={dashboard} management={management} finance={dashboardFinance} history={dashboardHistory} trendFailed={trendFailed} canViewRevenue={canViewRevenue} rooms={rooms} roomTypes={roomTypes} selectedDate={dashboardDate} historicalPack={dashboardHistoricalPack} reservations={reservations} frontDesk={frontDesk} />}
     </>}
     {view === 'Rooms' && <RoomsView user={user} rooms={rooms} setRooms={setRooms} roomTypes={roomTypes} onRefresh={refresh} />}
     {view === 'Guests' && <GuestsView user={user} guests={guests} setGuests={setGuests} reservations={reservations} onRefresh={refresh} />}

@@ -229,3 +229,31 @@
 }
 .booking-estimate span { color: var(--ui-muted); font-size: 13px; }
 .reservation-search-bar-enhanced { flex-wrap: wrap; }
+
+.dashboard-refresh-state { display: grid; gap: 4px; align-self: center; color: var(--ui-muted); font-size: 12px; }
+.dashboard-refresh-state > span { color: #185c54; font-weight: 700; }
+.dashboard-refresh-state > .dashboard-sync-warning { color: #87460a; }
+.dashboard-insights { grid-template-columns: minmax(0, 1.8fr) minmax(0, 1fr); }
+.dashboard-insights-single { grid-template-columns: minmax(0, 1fr); }
+.revenue-trend-header, .revenue-trend-metrics { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 12px; }
+.revenue-trend-header p { margin: 5px 0 0; font-size: 13px; }
+.revenue-trend-metrics { justify-content: flex-start; margin: 16px 0 20px; gap: 10px; }
+.revenue-trend-metrics > div { display: grid; min-width: 0; gap: 4px; padding: 10px 14px; border-radius: 9px; background: #edf6fc; }
+.revenue-trend-metrics span { font-size: 12px; color: var(--ui-muted); }
+.revenue-trend-metrics strong { font-size: clamp(16px, 2vw, 23px); overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+.revenue-graph { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 8px 9px; margin: 0 5px 14px 0; }
+.revenue-axis { display: flex; flex-direction: column; align-items: end; justify-content: space-between; color: var(--ui-muted); font-size: 11px; }
+.revenue-plot { position: relative; min-width: 0; }
+.revenue-plot svg { display: block; width: 100%; height: clamp(145px, 19vw, 230px); overflow: visible; }
+.revenue-gridline { stroke: #dce7ef; vector-effect: non-scaling-stroke; }
+.revenue-series { fill: none; stroke: #1265ad; stroke-width: 2.5; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
+.revenue-cursor { stroke: #5981a3; stroke-dasharray: 4 4; vector-effect: non-scaling-stroke; }
+.revenue-marker { position: absolute; width: 10px; height: 10px; transform: translate(-50%, -50%); border: 2px solid white; border-radius: 50%; background: #1265ad; pointer-events: none; }
+.revenue-dates { grid-column: 2; display: flex; justify-content: space-between; gap: 4px; color: var(--ui-muted); font-size: 11px; }
+.revenue-date-select { max-width: 360px; }
+@media (max-width: 1050px) {
+  .dashboard-insights { grid-template-columns: minmax(0, 1fr); }
+}
+.dashboard-donut-label { position: absolute; z-index: 1; inset: 0; display: grid; align-content: center; justify-items: center; gap: 2px; color: var(--ui-ink); }
+.dashboard-donut-label strong { font-size: 20px; }
+.dashboard-donut-label small { font-size: 11px; color: var(--ui-muted); }

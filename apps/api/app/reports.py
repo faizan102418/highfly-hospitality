@@ -148,6 +148,43 @@ def _financial_period_summary(db: Session, period_start: date, period_end_exclus
     }
 
 
+@router.get("/dashboard-trend")
+def dashboard_trend(db: Session = Depends(get_db), user: User = Depends(require_roles("admin", "reception"))):
+    """Return 30 business-date buckets in one property-scoped ledger query."""
+    property_ = resolve_authorized_property(db, user.id)
+    state = db.scalar(select(BusinessDateState).where(BusinessDateState.property_id == property_.id))
+    business_date = state.current_business_date if state else get_current_business_date(
+        db, property_id=property_.id, fallback_to_today=True,
+    )
+    start = business_date - timedelta(days=29)
+    last_closed = state.last_closed_business_date if state else None
+    rows = db.execute(
+        select(FinancialTransaction.business_date, LedgerEntry.currency, func.sum(LedgerEntry.amount))
+        .join(FinancialTransaction, FinancialTransaction.id == LedgerEntry.transaction_id)
+        .where(
+            FinancialTransaction.property_id == property_.id,
+            FinancialTransaction.business_date.between(start, business_date),
+            FinancialTransaction.status == "posted",
+            LedgerEntry.direction == "credit",
+            LedgerEntry.account.like("Revenue - %"),
+        )
+        .group_by(FinancialTransaction.business_date, LedgerEntry.currency)
+    )
+    revenue_by_date: dict[date, dict[str, float]] = {}
+    for posting_date, currency, amount in rows:
+        revenue_by_date.setdefault(posting_date, {})[currency] = float(money(amount))
+
+    days = [start + timedelta(days=offset) for offset in range(30)]
+    return [
+        {
+            "date": day,
+            "revenues": revenue_by_date.get(day, {}),
+            "closed": last_closed is not None and day <= last_closed,
+        }
+        for day in days
+    ]
+
+
 @router.get("/summary")
 def report_summary(from_date: date | None = Query(default=None), to_date: date | None = Query(default=None), db: Session = Depends(get_db), user: User = Depends(require_roles("admin", "reception"))):
     property_ = resolve_authorized_property(db, user.id)
