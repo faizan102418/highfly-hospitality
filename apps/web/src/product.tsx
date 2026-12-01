@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { createRoot } from 'react-dom/client';
+import HighFlyLogo from './HighFlyLogo';
 import './product.css';
 
 const contactEmail = import.meta.env.VITE_HIGHFLY_DEMO_EMAIL?.trim() || 'm.faizansajid102418@gmail.com';
@@ -52,8 +53,8 @@ function DemoRequest() {
     <form className="demo-form" onSubmit={openEmail}>
       <label>Your name<input name="name" autoComplete="name" required maxLength={120} /></label>
       <label>Hotel or property name<input name="property" autoComplete="organization" required maxLength={160} /></label>
-      <label>Number of rooms <small>(optional)</small><input name="rooms" type="number" min="1" max="10000" /></label>
-      <label>What would you like to see? <small>(optional)</small><textarea name="notes" rows={3} maxLength={500} /></label>
+      <label><span>Number of rooms <small>(optional)</small></span><input name="rooms" type="number" min="1" max="10000" /></label>
+      <label><span>What would you like to see? <small>(optional)</small></span><textarea name="notes" rows={3} maxLength={500} /></label>
       <button className="product-button" type="submit">Open demo request in email</button>
       <small>Your email app will open with a draft for you to send.</small>
     </form>
@@ -67,9 +68,9 @@ function ProductPage() {
   return <>
     <a className="product-skip" href="#content">Skip to content</a>
     <header className="product-header">
-      <a className="product-brand" href="/product/"><span aria-hidden="true">H</span> Highfly Hospitality</a>
+      <a className="product-brand" href="/product/"><HighFlyLogo /><span>Hospitality</span></a>
       <nav aria-label="Product navigation">
-        <a href="#workflows">How it works</a>
+        <a href="#workflows">Product tour</a>
         <a href="/">Staff sign-in</a>
         <a className="product-button" href="#demo">Request a demo</a>
       </nav>

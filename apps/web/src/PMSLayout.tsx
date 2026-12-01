@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import HighFlyLogo from './HighFlyLogo';
 import './ui-foundation.css';
 
 export type PMSView = 'Dashboard' | 'Rooms' | 'Guests' | 'Reservations' | 'Front Desk' | 'Housekeeping' | 'Reports' | 'Billing' | 'Backup';
@@ -28,8 +29,8 @@ const meta: Record<PMSView, { label: string; group: 'Operations' | 'Management';
 
 export function Brand() {
   return <div className="simple-brand">
-    <span className="simple-brand-mark" aria-hidden="true">H</span>
-    <span><strong>Highfly</strong><small>Hospitality</small></span>
+    <HighFlyLogo />
+    <strong>Hospitality</strong>
   </div>;
 }
 

@@ -43,7 +43,7 @@
   border-radius: 8px;
   font-size: 13px;
 }
-.simple-content .primary-button:hover:not(:disabled), .auth-card .primary-button:hover:not(:disabled) { background: #07534f; }
+.simple-content .primary-button:hover:not(:disabled), .auth-card .primary-button:hover:not(:disabled) { background: #123c66; }
 .simple-content .secondary-button:hover:not(:disabled) { background: var(--ui-soft); }
 .simple-content :is(button, input, select, textarea):focus-visible, .auth-card :is(button, input, select):focus-visible {
   outline: 3px solid #079489;
@@ -63,7 +63,7 @@
   padding: clamp(15px, 2.3vw, 28px);
   margin-bottom: 20px;
   border-radius: 16px;
-  background: linear-gradient(118deg, #10243b, #144853);
+  background: linear-gradient(118deg, #10243b, #176486);
   color: white;
 }
 .shift-heading {
@@ -150,7 +150,7 @@
   justify-content: space-between;
   gap: 36px;
   padding: clamp(24px, 4vw, 48px);
-  background: linear-gradient(145deg, var(--ui-navy), #144853);
+  background: linear-gradient(145deg, var(--ui-navy), #176486);
   color: white;
 }
 .auth-brand-panel p { margin: 0 0 10px; color: #b6f1e6; font-size: 14px; }
@@ -188,4 +188,23 @@
   .simple-content .reservation-register-summary { justify-content: flex-start; }
   .simple-content .reservation-workspace .panel-head { flex-wrap: wrap; }
   .simple-content .desk-actions { flex-wrap: wrap; }
+}
+
+
+.auth-password, .auth-password-controls { display: grid; gap: 6px; }
+.auth-password-controls { grid-template-columns: minmax(0, 1fr) auto; }
+.auth-password-controls button { margin: 0; padding-inline: 9px; white-space: nowrap; }
+
+.reception-shortcuts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 16px;
+}
+.reception-shortcuts button span {
+  margin-left: 5px;
+  padding: 2px 6px;
+  border-radius: 5px;
+  background: var(--ui-soft);
+  color: var(--ui-accent);
 }

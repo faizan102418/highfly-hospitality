@@ -183,6 +183,16 @@ export default function FrontDeskPMSView({ user, data, rooms, reservations, gues
     {error && <p className="notice" role="alert">{error}</p>}
     {message && <p className="notice" role="status">{message}</p>}
 
+    <nav className="reception-shortcuts" aria-label="Reception queues">
+      {[
+        { id: 'arrivals-queue', label: 'Arrivals', count: data.arrivals.length },
+        { id: 'departures-queue', label: 'Departures', count: data.departures.length },
+        { id: 'in-house-queue', label: 'In-house guests', count: data.in_house.length },
+      ].map(queue => <button key={queue.id} className="secondary-button" type="button" onClick={() => document.getElementById(queue.id)?.focus()}>
+        {queue.label} <span>{queue.count}</span>
+      </button>)}
+    </nav>
+
     <section className="panel frontdesk-search-panel" style={{ marginBottom: 16 }}>
       <div className="panel-head"><div><p className="muted">Find a guest, reservation, room or folio</p><h2>Quick search</h2></div><span role="status">{completedSearch && (searchResults.length ? `${searchResults.length} results` : 'No matches found')}</span></div>
       <form className="search-bar" onSubmit={universalSearch}>
@@ -197,9 +207,9 @@ export default function FrontDeskPMSView({ user, data, rooms, reservations, gues
     </section>
 
     <div className="desk-grid frontdesk-operational-grid">
-      <div className="panel frontdesk-queue-panel"><div className="panel-head"><div><p className="muted">Today</p><h2>Arrivals</h2><span>{data.arrivals.length}</span></div></div>{data.arrivals.length ? data.arrivals.map(r => card(r, 'arrival')) : <p className="muted">No arrivals today.</p>}</div>
-      <div className="panel frontdesk-queue-panel"><div className="panel-head"><div><p className="muted">Today</p><h2>Departures</h2><small className="muted">Due today</small></div><span>{data.departures.length}</span></div>{data.departures.length ? data.departures.map(r => card(r, 'departure')) : <p className="muted">No departures due today.</p>}</div>
-      <div className="panel frontdesk-queue-panel"><div className="panel-head"><div><p className="muted">Live</p><h2>In house</h2><small className="muted">Checked-in guests</small></div><span>{data.in_house.length}</span></div>{data.in_house.length ? data.in_house.map(r => card(r, 'in-house')) : <p className="muted">No checked-in guests.</p>}</div>
+      <div id="arrivals-queue" tabIndex={-1} className="panel frontdesk-queue-panel"><div className="panel-head"><div><p className="muted">Today</p><h2>Arrivals</h2><span>{data.arrivals.length}</span></div></div>{data.arrivals.length ? data.arrivals.map(r => card(r, 'arrival')) : <p className="muted">No arrivals today.</p>}</div>
+      <div id="departures-queue" tabIndex={-1} className="panel frontdesk-queue-panel"><div className="panel-head"><div><p className="muted">Today</p><h2>Departures</h2><small className="muted">Due today</small></div><span>{data.departures.length}</span></div>{data.departures.length ? data.departures.map(r => card(r, 'departure')) : <p className="muted">No departures due today.</p>}</div>
+      <div id="in-house-queue" tabIndex={-1} className="panel frontdesk-queue-panel"><div className="panel-head"><div><p className="muted">Live</p><h2>In house</h2><small className="muted">Checked-in guests</small></div><span>{data.in_house.length}</span></div>{data.in_house.length ? data.in_house.map(r => card(r, 'in-house')) : <p className="muted">No checked-in guests.</p>}</div>
     </div>
 
     {selected && canOperate && <><StayLifecyclePanel reservationId={selected.id} rooms={rooms} api={api} onRefresh={onRefresh} /><PhaseACompletionPanel reservationId={selected.id} api={api} onRefresh={onRefresh} /></>}

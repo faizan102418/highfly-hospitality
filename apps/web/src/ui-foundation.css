@@ -3,9 +3,9 @@
   --ui-muted: #526279;
   --ui-border: #dce4ed;
   --ui-canvas: #f2f6fa;
-  --ui-navy: #10243b;
-  --ui-accent: #086863;
-  --ui-soft: #e4f5f1;
+  --ui-navy: #102d55;
+  --ui-accent: #104f8a;
+  --ui-soft: #e5f4fa;
 }
 
 body { background: var(--ui-canvas); color: var(--ui-ink); }
@@ -47,20 +47,8 @@ button, input, select, textarea { accent-color: var(--ui-accent); }
   gap: 12px;
 }
 .simple-sidebar-header { justify-content: space-between; padding: 4px 9px 16px; }
-.simple-brand-mark {
-  display: grid;
-  place-items: center;
-  flex: 0 0 42px;
-  height: 42px;
-  border-radius: 13px;
-  background: #9ae9d7;
-  color: #0d3b38;
-  font-size: 23px;
-  font-weight: 850;
-}
-.simple-brand strong, .simple-brand small { display: block; }
-.simple-brand strong { font-size: 19px; letter-spacing: -.035em; }
-.simple-brand small { margin-top: 2px; color: #b9cbe1; font-size: 12px; }
+.simple-brand { display: grid; gap: 8px; width: min(100%, 178px); min-width: 0; }
+.simple-brand strong { color: #e2f3ff; font-size: 13px; font-weight: 650; }
 .simple-property {
   display: grid;
   gap: 5px;
@@ -99,7 +87,7 @@ button, input, select, textarea { accent-color: var(--ui-accent); }
   text-align: left;
 }
 .simple-nav-item:hover { background: #243d55; color: white; }
-.simple-nav-item[aria-current] { background: #24495a; color: #d1fff1; border-color: #46777f; }
+.simple-nav-item[aria-current] { background: #1b4977; color: #e6fbff; border-color: #5183a9; }
 .simple-nav-icon {
   display: grid;
   place-items: center;
