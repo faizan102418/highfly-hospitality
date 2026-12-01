@@ -9,7 +9,7 @@ from uuid import uuid4
 
 from fastapi import HTTPException
 from pydantic import ValidationError
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.db import engine
@@ -330,4 +330,17 @@ if __name__ == "__main__":
             self.assertEqual(db.scalar(select(func.count(Payment.id))), payments_before)
             self.assertEqual(ctx["source_folio"].status, "open")
             self.assertEqual(ctx["target_folio"].status, "open")
+            db.rollback()
+
+    def test_combined_source_and_target_deposit_value_is_conserved_by_transfer(self):
+        with Session(engine) as db:
+            ctx = self.make_context(db)
+            self.receive(db, ctx["source"], ctx["user"], "123.45")
+            before = deposit_balance(db, ctx["source"].id) + deposit_balance(db, ctx["target"].id)
+            transfer_deposit(ctx["source"].id, DepositTransfer(
+                target_stay_id=ctx["target"].id, amount=Decimal("23.45"),
+            ), db, ctx["user"])
+            after = deposit_balance(db, ctx["source"].id) + deposit_balance(db, ctx["target"].id)
+            self.assertEqual(before, Decimal("123.45"))
+            self.assertEqual(after, before)
             db.rollback()
