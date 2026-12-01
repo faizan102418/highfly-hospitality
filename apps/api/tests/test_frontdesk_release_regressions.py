@@ -448,5 +448,144 @@ class FrontDeskReleaseRegressionTests(unittest.TestCase):
             db.rollback()
 
 
+    def test_payment_over_limit_retry_parameter_binding_and_no_partial_writes(self):
+        suffix = uuid4().hex[:10]
+        with Session(engine) as db:
+            property_ = ensure_test_property(db)
+            if db.scalar(
+                select(BusinessDateState.id).where(BusinessDateState.property_id == property_.id)
+            ) is None:
+                db.add(BusinessDateState(property_id=property_.id, current_business_date=date.today()))
+                db.flush()
+            role = db.scalar(select(Role).where(Role.name == "admin"))
+            if role is None:
+                role = Role(name="admin")
+                db.add(role)
+                db.flush()
+            user = User(username=f"payment-guard-{suffix}", password_hash="test", role_id=role.id)
+            db.add(user)
+            db.flush()
+            db.add(PropertyUserAccess(
+                user_id=user.id,
+                property_id=property_.id,
+                access_scope="property",
+                is_primary=True,
+            ))
+            guest = Guest(property_id=property_.id, full_name=f"Payment guest {suffix}")
+            room_type = RoomType(
+                property_id=property_.id,
+                name=f"Payment type {suffix}",
+                base_rate=Decimal("100.00"),
+            )
+            db.add_all([guest, room_type])
+            db.flush()
+            room = Room(
+                property_id=property_.id,
+                number=f"P-{suffix}",
+                room_type_id=room_type.id,
+                status="available",
+            )
+            db.add(room)
+            db.flush()
+            reservation = create_reservation(
+                ReservationCreate(
+                    guest_id=guest.id,
+                    check_in=date.today(),
+                    check_out=date.today() + timedelta(days=1),
+                    room_ids=[room.id],
+                ),
+                db,
+                user,
+            )
+            folio_id = reservation.folio_id
+            add_folio_item(
+                folio_id,
+                FolioItemCreate(
+                    description="Synthetic payment guard charge",
+                    category="other",
+                    quantity=Decimal("1.00"),
+                    unit_price=Decimal("80.00"),
+                    discount=Decimal("0.00"),
+                ),
+                db,
+                user,
+            )
+
+            first_payload = PaymentCreate(
+                amount=Decimal("50.00"),
+                method="cash",
+                reference=f"PAY-{suffix}",
+            )
+            first = add_payment(folio_id, first_payload, f"payment-{suffix}", db, user)
+            replay = add_payment(folio_id, first_payload, f"payment-{suffix}", db, user)
+            self.assertEqual(first.id, replay.id)
+
+            with self.assertRaises(HTTPException) as changed_replay:
+                add_payment(
+                    folio_id,
+                    PaymentCreate(
+                        amount=Decimal("49.00"),
+                        method="cash",
+                        reference=f"PAY-{suffix}",
+                    ),
+                    f"payment-{suffix}",
+                    db,
+                    user,
+                )
+            self.assertEqual(changed_replay.exception.status_code, 409)
+
+            with self.assertRaises(HTTPException) as overpayment:
+                add_payment(
+                    folio_id,
+                    PaymentCreate(amount=Decimal("30.01"), method="card"),
+                    f"overpay-{suffix}",
+                    db,
+                    user,
+                )
+            self.assertEqual(overpayment.exception.status_code, 400)
+
+            with self.assertRaises(HTTPException) as blank_key:
+                add_payment(
+                    folio_id,
+                    PaymentCreate(amount=Decimal("1.00"), method="cash"),
+                    "   ",
+                    db,
+                    user,
+                )
+            self.assertEqual(blank_key.exception.status_code, 400)
+
+            self.assertEqual(
+                db.scalar(select(func.count(Payment.id)).where(Payment.folio_id == folio_id)),
+                1,
+                "rejected retries and overpayments must not create payment rows",
+            )
+            self.assertEqual(
+                db.scalar(
+                    select(func.count(FinancialTransaction.id)).where(
+                        FinancialTransaction.folio_id == folio_id,
+                        FinancialTransaction.transaction_type == "folio_payment",
+                    )
+                ),
+                1,
+                "rejected requests must not create ledger payment transactions",
+            )
+            summary = get_folio(folio_id, db, user)
+            self.assertEqual(Decimal(summary.balance), Decimal("30.00"))
+
+            final_payload = PaymentCreate(amount=Decimal("30.00"), method="bank_transfer")
+            final_payment = add_payment(folio_id, final_payload, f"final-{suffix}", db, user)
+            self.assertIsNotNone(final_payment.id)
+            # A delayed retry remains replayable even after the folio reaches zero.
+            delayed_replay = add_payment(folio_id, first_payload, f"payment-{suffix}", db, user)
+            self.assertEqual(delayed_replay.id, first.id)
+            final_summary = get_folio(folio_id, db, user)
+            self.assertEqual(Decimal(final_summary.balance), Decimal("0.00"))
+            self.assertEqual(
+                db.scalar(select(func.count(Payment.id)).where(Payment.folio_id == folio_id)),
+                2,
+            )
+            db.rollback()
+
+
 if __name__ == "__main__":
     unittest.main()
