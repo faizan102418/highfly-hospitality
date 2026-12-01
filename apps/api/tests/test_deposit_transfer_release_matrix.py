@@ -394,3 +394,7 @@ if __name__ == "__main__":
             self.assertEqual(Decimal(result["source_balance"]), Decimal("0.00"))
             self.assertEqual(Decimal(result["target_balance"]), Decimal("22.00"))
             db.rollback()
+
+    def test_transfer_payload_rejects_subcent_amounts(self):
+        with self.assertRaises(ValidationError):
+            DepositTransfer(target_stay_id=456, amount=Decimal("0.001"))
