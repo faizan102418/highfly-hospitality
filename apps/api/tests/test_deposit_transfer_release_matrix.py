@@ -233,3 +233,15 @@ if __name__ == "__main__":
             self.assertEqual(denied.exception.status_code, 403)
             self.assertEqual(deposit_balance(db, ctx["source"].id), Decimal("0.00"))
             db.rollback()
+
+    def test_transfer_adds_to_existing_target_deposit_balance(self):
+        with Session(engine) as db:
+            ctx = self.make_context(db)
+            self.receive(db, ctx["source"], ctx["user"], "30.00")
+            self.receive(db, ctx["target"], ctx["user"], "12.50")
+            result = transfer_deposit(ctx["source"].id, DepositTransfer(
+                target_stay_id=ctx["target"].id, amount=Decimal("7.50"),
+            ), db, ctx["user"])
+            self.assertEqual(Decimal(result["source_balance"]), Decimal("22.50"))
+            self.assertEqual(Decimal(result["target_balance"]), Decimal("20.00"))
+            db.rollback()
