@@ -369,3 +369,14 @@ if __name__ == "__main__":
             self.assertEqual(rejected.exception.status_code, 404)
             self.assertEqual(deposit_balance(db, ctx["source"].id), Decimal("12.00"))
             db.rollback()
+
+    def test_transfer_from_missing_source_stay_is_not_found(self):
+        with Session(engine) as db:
+            ctx = self.make_context(db)
+            with self.assertRaises(HTTPException) as rejected:
+                transfer_deposit(999999999, DepositTransfer(
+                    target_stay_id=ctx["target"].id, amount=Decimal("1.00"),
+                ), db, ctx["user"])
+            self.assertEqual(rejected.exception.status_code, 404)
+            self.assertEqual(deposit_balance(db, ctx["target"].id), Decimal("0.00"))
+            db.rollback()
