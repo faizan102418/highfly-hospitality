@@ -245,3 +245,20 @@ if __name__ == "__main__":
             self.assertEqual(Decimal(result["source_balance"]), Decimal("22.50"))
             self.assertEqual(Decimal(result["target_balance"]), Decimal("20.00"))
             db.rollback()
+
+    def test_transfer_metadata_is_copied_to_both_transaction_rows(self):
+        with Session(engine) as db:
+            ctx = self.make_context(db)
+            self.receive(db, ctx["source"], ctx["user"], "15.00")
+            transfer_deposit(ctx["source"].id, DepositTransfer(
+                target_stay_id=ctx["target"].id, amount=Decimal("5.00"),
+                reference="MOVE-ADVANCE-01", notes="Guest changed reservation",
+            ), db, ctx["user"])
+            rows = db.scalars(select(DepositTransaction).where(
+                DepositTransaction.reference == "MOVE-ADVANCE-01"
+            )).all()
+            self.assertEqual(len(rows), 2)
+            self.assertEqual({row.notes for row in rows}, {"Guest changed reservation"})
+            self.assertEqual({row.created_by for row in rows}, {ctx["user"].id})
+            self.assertEqual({row.transaction_type for row in rows}, {"transfer_out", "transfer_in"})
+            db.rollback()
