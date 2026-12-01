@@ -302,3 +302,14 @@
 .revenue-date-controls { display: flex; flex-wrap: wrap; align-items: end; gap: 8px; }
 .revenue-date-buttons { display: flex; gap: 6px; }
 .revenue-date-buttons button { width: 42px; padding-inline: 0; }
+
+@media (prefers-reduced-motion: no-preference) {
+  .shift-cards button { animation: shift-card-enter 240ms ease-out both; }
+  .shift-cards button:nth-child(2) { animation-delay: 35ms; }
+  .shift-cards button:nth-child(3) { animation-delay: 70ms; }
+  .shift-cards button:nth-child(4) { animation-delay: 105ms; }
+  @keyframes shift-card-enter {
+    from { opacity: .6; transform: translateY(6px); }
+    to { opacity: 1; transform: translateY(0); }
+  }
+}

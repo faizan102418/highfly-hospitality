@@ -93,18 +93,51 @@ td .preview-status { display: inline-block; }
 }
 
 .product-hero {
-  background: radial-gradient(ellipse at 76% 45%, #ddecfa 0, transparent 63%);
+  margin-block: 24px 48px;
+  padding: clamp(26px, 5vw, 76px);
+  border-radius: clamp(18px, 3vw, 36px);
+  background: radial-gradient(ellipse at 84% 22%, #236780 0, transparent 60%), #102846;
+  color: #f8fcff;
 }
+.product-hero .product-eyebrow { color: #a7eff0; }
+.product-hero p:not(.product-eyebrow) { color: #d7e7f6; }
+.product-hero h1 { font-size: clamp(38px, 5.7vw, 80px); }
+.motion-headline > span { display: block; overflow: clip; padding-bottom: .12em; }
+.motion-headline > span > span { display: block; }
+.motion-headline > span:last-child { color: #a7eff0; }
+.product-hero .product-button { background: #a7eff0; color: #102846; }
+.product-hero .product-button:hover { background: #d6ffff; }
+.product-hero :focus-visible { outline-color: #a7eff0; }
+.shift-preview {
+  border: 1px solid #83b6d17a;
+  background: #0f253ad9;
+  box-shadow: 0 24px 60px #07192970;
+}
+.product-workflows { align-items: start; }
+.workflow-preview { box-shadow: 0 20px 42px -35px #153b73a0; }
 .product-button, .workflow-options button {
   transition: background-color 160ms ease, border-color 160ms ease, box-shadow 160ms ease;
 }
 .product-button:hover, .product-button:focus-visible { box-shadow: 0 4px 13px #0b386b30; }
 .workflow-options button:hover { border-color: var(--brand-blue); }
+
 @media (prefers-reduced-motion: no-preference) {
-  .workflow-description { animation: workflow-reveal 170ms ease-out; }
-  @keyframes workflow-reveal {
-    from { opacity: .65; transform: translateY(4px); }
-    to { opacity: 1; transform: translateY(0); }
+  .motion-headline > span > span { animation: headline-rise 590ms cubic-bezier(.19, 1, .22, 1) both; }
+  .motion-headline > span:nth-of-type(2) > span { animation-delay: 100ms; }
+  .shift-preview { animation: scene-enter 520ms cubic-bezier(.19, 1, .22, 1) 110ms both; }
+  .preview-metrics > div { animation: scene-enter 360ms ease-out 210ms both; }
+  .preview-metrics > div:nth-child(2) { animation-delay: 250ms; }
+  .preview-metrics > div:nth-child(3) { animation-delay: 290ms; }
+  .preview-metrics > div:nth-child(4) { animation-delay: 330ms; }
+  .workflow-scene { animation: scene-enter 260ms ease-out both; }
+  @keyframes headline-rise { from { transform: translateY(105%); } to { transform: translateY(0); } }
+  @keyframes scene-enter { from { opacity: .45; transform: translateY(12px); } to { opacity: 1; transform: translateY(0); } }
+  @supports (animation-timeline: view()) {
+    .product-workflows > div:first-child, .demo-section > div:first-child {
+      animation: scene-enter linear both;
+      animation-timeline: view();
+      animation-range: entry 0% entry 80%;
+    }
   }
 }
 @media (prefers-reduced-motion: reduce) {

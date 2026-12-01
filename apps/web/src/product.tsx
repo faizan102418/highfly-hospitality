@@ -79,7 +79,10 @@ function ProductPage() {
       <section className="product-hero">
         <div>
           <p className="product-eyebrow">For independent hotels and guesthouses</p>
-          <h1>Keep your hotel’s day on track.</h1>
+          <h1 className="motion-headline">
+            <span><span>Keep your hotel’s</span></span>{' '}
+            <span><span>day on track.</span></span>
+          </h1>
           <p>Manage reservations, room readiness, check-ins, and guest payments in one workspace your staff can use from a phone or a front-desk computer.</p>
           <div className="product-actions"><a className="product-button" href="#demo">Request a demo</a><a href="#workflows">Explore the workflow ↓</a></div>
         </div>
@@ -102,10 +105,10 @@ function ProductPage() {
           </div>
         </div>
         <div className="workflow-preview" aria-live="polite">
-          <div key={active} className="workflow-description"><h3>{screen.name}</h3><p>{screen.description}</p></div>
+          <div key={active} className="workflow-scene"><div className="workflow-description"><h3>{screen.name}</h3><p>{screen.description}</p></div>
           <table><caption>Example {screen.name.toLowerCase()} records</caption><thead><tr>{screen.columns.map(column => <th key={column} scope="col">{column}</th>)}</tr></thead>
             <tbody>{screen.rows.map(row => <tr key={row[0]}>{row.map((cell, index) => <td key={cell}>{index === 2 ? <span className="preview-status">{cell}</span> : cell}</td>)}</tr>)}</tbody>
-          </table>
+          </table></div>
         </div>
       </section>
       <DemoRequest />
