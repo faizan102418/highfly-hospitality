@@ -106,11 +106,27 @@ class FrontDeskReleaseRegressionTests(unittest.TestCase):
             )
             self.assertEqual(Decimal(charge.line_total), Decimal("100.00"))
 
+            transactions_before_rejected_checkout = db.scalar(
+                select(func.count(FinancialTransaction.id)).where(FinancialTransaction.folio_id == folio_id)
+            )
+            items_before_rejected_checkout = db.scalar(
+                select(func.count(FolioItem.id)).where(FolioItem.folio_id == folio_id)
+            )
             with self.assertRaises(HTTPException) as unsettled_checkout:
                 check_out_reservation(reservation_id, db, user)
             self.assertEqual(unsettled_checkout.exception.status_code, 409)
             self.assertEqual(db.get(Reservation, reservation_id).status, "checked_in")
             self.assertEqual(db.get(Folio, folio_id).status, "open")
+            self.assertEqual(
+                db.scalar(select(func.count(FinancialTransaction.id)).where(FinancialTransaction.folio_id == folio_id)),
+                transactions_before_rejected_checkout,
+                "failed checkout must roll back any room-night ledger postings",
+            )
+            self.assertEqual(
+                db.scalar(select(func.count(FolioItem.id)).where(FolioItem.folio_id == folio_id)),
+                items_before_rejected_checkout,
+                "failed checkout must not leave partial folio charges",
+            )
 
             payment_payload = PaymentCreate(amount=Decimal("100.00"), method="cash", reference=f"SYN-{suffix}")
             payment = add_payment(folio_id, payment_payload, f"e2e-{suffix}", db, user)
