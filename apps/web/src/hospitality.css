@@ -208,3 +208,24 @@
   background: var(--ui-soft);
   color: var(--ui-accent);
 }
+
+.booking-section {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+  margin: 0;
+  padding: 12px;
+  border: 1px solid var(--ui-border);
+  border-radius: 9px;
+}
+.booking-section legend { padding: 0 5px; font-weight: 700; }
+.booking-section .availability-picker { grid-template-columns: repeat(auto-fit, minmax(min(100%, 145px), 1fr)); }
+.booking-estimate {
+  display: grid;
+  gap: 4px;
+  padding: 12px;
+  border-radius: 9px;
+  background: var(--ui-soft);
+}
+.booking-estimate span { color: var(--ui-muted); font-size: 13px; }
+.reservation-search-bar-enhanced { flex-wrap: wrap; }
