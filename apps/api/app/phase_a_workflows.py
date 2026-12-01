@@ -45,7 +45,7 @@ class OccupantCreate(BaseModel):
 
 
 class DepositRequest(BaseModel):
-    amount: Decimal = Field(gt=0)
+    amount: Decimal = Field(gt=0, decimal_places=2)
     payment_method: str | None = Field(default=None, max_length=30)
     reference: str | None = Field(default=None, max_length=100)
     notes: str | None = None
@@ -53,13 +53,13 @@ class DepositRequest(BaseModel):
 
 class DepositTransfer(BaseModel):
     target_stay_id: int
-    amount: Decimal = Field(gt=0)
+    amount: Decimal = Field(gt=0, decimal_places=2)
     reference: str | None = Field(default=None, max_length=100)
     notes: str | None = None
 
 
 class DepositApply(BaseModel):
-    amount: Decimal = Field(gt=0)
+    amount: Decimal = Field(gt=0, decimal_places=2)
     notes: str | None = None
 
 
