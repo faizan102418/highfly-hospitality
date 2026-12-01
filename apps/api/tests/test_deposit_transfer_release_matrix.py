@@ -153,3 +153,18 @@ if __name__ == "__main__":
             self.assertEqual(Decimal(result["source_balance"]), Decimal("99.98"))
             self.assertEqual(Decimal(result["target_balance"]), Decimal("0.01"))
             db.rollback()
+
+    def test_multiple_transfers_accumulate_without_overdrawing_source(self):
+        with Session(engine) as db:
+            ctx = self.make_context(db)
+            self.receive(db, ctx["source"], ctx["user"], "75.00")
+            first = transfer_deposit(ctx["source"].id, DepositTransfer(
+                target_stay_id=ctx["target"].id, amount=Decimal("20.00"),
+            ), db, ctx["user"])
+            second = transfer_deposit(ctx["source"].id, DepositTransfer(
+                target_stay_id=ctx["target"].id, amount=Decimal("15.00"),
+            ), db, ctx["user"])
+            self.assertEqual(Decimal(first["source_balance"]), Decimal("55.00"))
+            self.assertEqual(Decimal(second["source_balance"]), Decimal("40.00"))
+            self.assertEqual(Decimal(second["target_balance"]), Decimal("35.00"))
+            db.rollback()
