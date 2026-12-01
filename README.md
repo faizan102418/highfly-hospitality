@@ -23,6 +23,12 @@ Cloud-first, multi-tenant hotel property management system (PMS). La Serene is a
 - Audit logging for important operational mutations
 - Multi-tenant deployment model with explicit organization/property access
 
+## Product page and demo enquiries
+
+Share the hosted `/product/` page with hotel owners. Staff sign in at `/`. The public preview uses sample records and requires no hotel account. Visitors can prepare a demo enquiry in their email app or use the displayed address directly. Set `VITE_HIGHFLY_DEMO_EMAIL` before running the web build to use a different public enquiry address.
+
+Database backup and restore controls are disabled by default. For an isolated installation with a dedicated database, an operator can enable the controls with `HMS_ENABLE_DEDICATED_DATABASE_BACKUP_UI=true` on the API server. Keep the setting disabled on shared databases. Provider-operated backup jobs run separately.
+
 ## Development
 
 ### API

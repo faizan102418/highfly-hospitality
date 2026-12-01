@@ -21,6 +21,7 @@ class Settings(BaseSettings):
     secret_key: str = "la-serene-development-secret-change-me"
     token_expire_minutes: int = Field(default=480, ge=5, le=1440)
     bootstrap_token: str = ""
+    enable_dedicated_database_backup_ui: bool = False
 
     @field_validator("bootstrap_token")
     @classmethod
