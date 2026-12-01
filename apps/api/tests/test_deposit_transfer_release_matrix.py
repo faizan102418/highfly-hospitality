@@ -197,3 +197,18 @@ if __name__ == "__main__":
             self.assertEqual(db.scalar(select(DepositTransaction.id).order_by(DepositTransaction.id.desc())), before)
             self.assertEqual(deposit_balance(db, ctx["source"].id), Decimal("20.00"))
             db.rollback()
+
+    def test_transfer_between_stays_of_same_reservation_is_rejected(self):
+        with Session(engine) as db:
+            ctx = self.make_context(db)
+            ctx["target"].reservation_id = ctx["source"].reservation_id
+            db.flush()
+            self.receive(db, ctx["source"], ctx["user"], "20.00")
+            before = db.scalar(select(DepositTransaction.id).order_by(DepositTransaction.id.desc()))
+            with self.assertRaises(HTTPException) as rejected:
+                transfer_deposit(ctx["source"].id, DepositTransfer(
+                    target_stay_id=ctx["target"].id, amount=Decimal("5.00"),
+                ), db, ctx["user"])
+            self.assertEqual(rejected.exception.status_code, 400)
+            self.assertEqual(db.scalar(select(DepositTransaction.id).order_by(DepositTransaction.id.desc())), before)
+            db.rollback()
