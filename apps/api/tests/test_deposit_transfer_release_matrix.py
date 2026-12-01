@@ -13,13 +13,15 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.db import engine
-from app.models import BusinessDateState, DepositTransaction, Guest, Reservation, Role, Room, RoomType, User, Folio
+from app.models import BusinessDateState, DepositTransaction, FinancialTransaction, Guest, Reservation, Role, Room, RoomType, User, Folio, Payment
 from app.pms_core import Stay
 from app.phase_a_workflows import (
     DepositRequest,
     DepositTransfer,
     deposit_balance,
     receive_deposit,
+    refund_deposit,
+    apply_deposit,
     transfer_deposit,
 )
 from app.tenancy import PropertyUserAccess
@@ -261,4 +263,35 @@ if __name__ == "__main__":
             self.assertEqual({row.notes for row in rows}, {"Guest changed reservation"})
             self.assertEqual({row.created_by for row in rows}, {ctx["user"].id})
             self.assertEqual({row.transaction_type for row in rows}, {"transfer_out", "transfer_in"})
+            db.rollback()
+
+    def test_target_can_refund_deposit_received_by_transfer(self):
+        with Session(engine) as db:
+            ctx = self.make_context(db)
+            self.receive(db, ctx["source"], ctx["user"], "50.00")
+            transfer_deposit(ctx["source"].id, DepositTransfer(
+                target_stay_id=ctx["target"].id, amount=Decimal("20.00"),
+            ), db, ctx["user"])
+            refunded = refund_deposit(ctx["target"].id, DepositRequest(
+                amount=Decimal("5.00"), payment_method="cash",
+            ), db, ctx["user"])
+            self.assertEqual(Decimal(refunded["balance"]), Decimal("15.00"))
+            self.assertEqual(deposit_balance(db, ctx["source"].id), Decimal("30.00"))
+            db.rollback()
+
+    def test_target_can_apply_transferred_deposit_to_its_open_folio(self):
+        with Session(engine) as db:
+            ctx = self.make_context(db)
+            self.receive(db, ctx["source"], ctx["user"], "50.00")
+            transfer_deposit(ctx["source"].id, DepositTransfer(
+                target_stay_id=ctx["target"].id, amount=Decimal("18.00"),
+            ), db, ctx["user"])
+            result = apply_deposit(ctx["target"].id, DepositRequest(
+                amount=Decimal("8.00"),
+            ), db, ctx["user"])
+            self.assertEqual(Decimal(result["balance"]), Decimal("10.00"))
+            payment = db.scalar(select(Payment).where(Payment.folio_id == ctx["target_folio"].id))
+            self.assertIsNotNone(payment)
+            self.assertEqual(Decimal(payment.amount), Decimal("8.00"))
+            self.assertEqual(payment.method, "deposit")
             db.rollback()
