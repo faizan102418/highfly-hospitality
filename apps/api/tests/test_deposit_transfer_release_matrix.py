@@ -218,3 +218,18 @@ if __name__ == "__main__":
             with self.subTest(amount=amount):
                 with self.assertRaises(ValidationError):
                     DepositTransfer(target_stay_id=123, amount=amount)
+
+    def test_transfer_requires_property_authorization(self):
+        with Session(engine) as db:
+            ctx = self.make_context(db)
+            role = db.scalar(select(Role).where(Role.name == "admin"))
+            outsider = User(username=f"deposit-outsider-{uuid4().hex[:10]}", password_hash="test", role_id=role.id)
+            db.add(outsider)
+            db.commit()
+            with self.assertRaises(HTTPException) as denied:
+                transfer_deposit(ctx["source"].id, DepositTransfer(
+                    target_stay_id=ctx["target"].id, amount=Decimal("1.00"),
+                ), db, outsider)
+            self.assertEqual(denied.exception.status_code, 403)
+            self.assertEqual(deposit_balance(db, ctx["source"].id), Decimal("0.00"))
+            db.rollback()
