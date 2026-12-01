@@ -325,8 +325,8 @@ table{width:100%;border-collapse:collapse}th{padding:8px 7px;background:#F8FAFC;
   const selectedFolioStatus = folio?.status.toLowerCase() === 'closed' ? 'closed' : 'open';
 
   return <section className="page">
-    <div className="page-heading"><div><p className="muted">Manage guest payments and balances</p><h2>Billing</h2></div><span className="room-count">{registerStats.total} folios</span></div>
-    {message && <p className="notice">{message}</p>}
+    <div className="page-heading"><div><h2>Guest accounts and payments</h2></div><span className="room-count">{registerStats.total} folios</span></div>
+    {message && <p className="notice" role="status">{message}</p>}
 
     <section className="stats billing-kpis">
       {[['Total Folios', registerStats.total], ['Open', registerStats.open], ['Closed', registerStats.closed], ['Paid', registerStats.paid], ['Outstanding', registerStats.due]].map(([label, value]) => <article className={(label === 'Outstanding' ? 'stat billing-kpi billing-kpi-alert' : 'stat billing-kpi')} key={String(label)}><span>{label}</span><strong>{value}</strong></article>)}
@@ -334,7 +334,7 @@ table{width:100%;border-collapse:collapse}th{padding:8px 7px;background:#F8FAFC;
 
     <div className="billing-layout billing-workspace">
       <div className="panel billing-register-panel">
-        <div className="panel-head"><div><p className="muted">Search, filter and open a folio</p><h2>Folio register</h2></div><span>{filteredSummaries.length} matching folios</span></div>
+        <div className="panel-head"><div><h2>Guest bills</h2></div><span>{filteredSummaries.length} matching folios</span></div>
         <div className="billing-filters">
           <input aria-label="Search folios" placeholder="Search guest, room, folio # or reservation #" value={query} onChange={e => setQuery(e.target.value)} />
           <select aria-label="Folio status" value={folioStatusFilter} onChange={e => setFolioStatusFilter(e.target.value)}><option value="all">All folio statuses</option><option value="open">Open</option><option value="closed">Closed</option></select>

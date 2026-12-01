@@ -115,11 +115,12 @@ export default function ReservationsPMSView({ user, guests, rooms, roomTypes, re
   useEffect(() => { let active = true; api<EffectiveSettings>('/api/settings/effective').then(value => { if (active) setEffectiveSettings(value); }).catch(() => { if (active) setEffectiveSettings(null); }); return () => { active = false; }; }, [api]);
   const [selectedId, setSelectedId] = useState<number | null>(null);
   const [reservationSearch, setReservationSearch] = useState('');
-  const [reservationStatusFilter, setReservationStatusFilter] = useState('active');
   const [checkIn, setCheckIn] = useState(today);
   const [checkOut, setCheckOut] = useState('');
   const [bookingGuest, setBookingGuest] = useState('');
   const [available, setAvailable] = useState<Room[]>([]);
+  const [availabilityMessage, setAvailabilityMessage] = useState('');
+  const [checkingRooms, setCheckingRooms] = useState(false);
   const [allocations, setAllocations] = useState<Allocation[]>([]);
   const [groups, setGroups] = useState<Group[]>([]);
   const [groupId, setGroupId] = useState('');
@@ -154,16 +155,32 @@ export default function ReservationsPMSView({ user, guests, rooms, roomTypes, re
     try { setGroups(await api<Group[]>('/api/groups')); } catch { /* optional */ }
   }
 
-  async function findAvailable() {
-    setMessage('');
+  function resetRoomSelection() {
+    setAvailable([]);
     setAllocations([]);
-    if (!checkOut || checkOut <= checkIn) { setMessage('Check-out must be after check-in.'); return; }
+    setAvailabilityMessage('');
+  }
+
+  async function findAvailable() {
+    if (checkingRooms) return;
+    resetRoomSelection();
+    if (!checkIn || !checkOut || checkOut <= checkIn) {
+      setAvailabilityMessage('Choose a check-out date after check-in.');
+      return;
+    }
+    setCheckingRooms(true);
     try {
       const result = await api<{ rooms: Room[] }>(`/api/availability?check_in=${checkIn}&check_out=${checkOut}`);
       setAvailable(result.rooms);
+      setAvailabilityMessage(result.rooms.length
+        ? `Available rooms: ${result.rooms.length}. Select the rooms to reserve.`
+        : 'No rooms available for these dates. Try a different date range.');
       await loadGroups();
-      setMessage(`${result.rooms.length} room(s) available for the selected dates.`);
-    } catch (err) { setMessage(err instanceof Error ? err.message : 'Availability check failed'); }
+    } catch (err) {
+      setAvailabilityMessage(err instanceof Error ? err.message : 'Unable to check availability. Try again.');
+    } finally {
+      setCheckingRooms(false);
+    }
   }
 
   function addRoom(room: Room) {
@@ -191,6 +208,7 @@ export default function ReservationsPMSView({ user, guests, rooms, roomTypes, re
           deposit_received: Number(deposit || 0),
         }),
       });
+      setAvailabilityMessage('');
       setMessage(`Reservation created with ${allocations.length} room(s).`);
       setBookingGuest(''); setAllocations([]); setAvailable([]); setGroupId(''); setNotes(''); setDeposit('0');
       await onRefresh();
@@ -342,9 +360,12 @@ export default function ReservationsPMSView({ user, guests, rooms, roomTypes, re
   const hiddenHistoryCount = reservations.filter(r => HIDDEN_RESERVATION_STATUSES.has(r.status)).length;
 
   return <section className="page">
-    <div className="page-heading"><div><p className="muted">PMS reservation control</p><h2>Reservations</h2>{effectiveSettings && <small className="muted">Property schedule: check-in {effectiveSettings.settings.check_in_time} · check-out {effectiveSettings.settings.check_out_time}. Bookings store dates; actual arrival/departure times are recorded when the lifecycle action occurs.</small>}</div><span className="room-count">{visibleReservationCount} active bookings</span></div>
-    {message && <p className="notice">{message}</p>}
-    <div className="workspace" style={{ gridTemplateColumns: 'minmax(0, 1.25fr) minmax(360px, 1fr)' }}>
+    <div className="page-heading">
+      <div><h2>Manage bookings</h2>{effectiveSettings && <small className="muted">Check-in from {effectiveSettings.settings.check_in_time} · Check-out by {effectiveSettings.settings.check_out_time}</small>}</div>
+      {canOperate && <button type="button" className="primary-button" onClick={() => document.getElementById('new-reservation')?.focus()}>New reservation</button>}
+    </div>
+    {message && <p className="notice" role="status">{message}</p>}
+    <div className="workspace reservation-workspace">
       <div className="panel">
         <div className="panel-head"><div><p className="muted">Booking lifecycle</p><h2>Reservation register</h2><span>{visibleReservationCount} matching · {hiddenHistoryCount} historical records</span></div><div className="reservation-register-summary">{[['Reserved', reservations.filter(r => r.status === 'reserved').length],['Checked in', reservations.filter(r => r.status === 'checked_in').length],['History', hiddenHistoryCount]].map(([label,value]) => <span key={String(label)}><strong>{value}</strong>{label}</span>)}</div></div>
         <div className="reservation-search-bar">
@@ -352,9 +373,13 @@ export default function ReservationsPMSView({ user, guests, rooms, roomTypes, re
           {reservationSearch && <button type="button" className="secondary-button small-button" onClick={() => setReservationSearch('')}>Clear</button>}
         </div>
         <div className="reservation-list">
-          {searchableReservations.length ? searchableReservations.map(r => <article key={r.id} onClick={() => openReservation(r)} style={{ cursor: 'pointer', border: selectedId === r.id ? '2px solid #26342a' : undefined }}>
-            <div><strong>#{r.id} · {r.guest_name}</strong><span>{r.check_in} → {r.check_out} · {r.room_ids.map(id => roomById.get(id)?.number ?? id).join(', ') || 'No room'}</span></div><b>{r.status}</b>
-          </article>) : <p className="muted">{searchNeedle ? 'No reservations match your search.' : 'No active reservations.'}</p>}
+          {searchableReservations.length ? searchableReservations.map(r => <button key={r.id} type="button" className="reservation-row" aria-expanded={selectedId === r.id} onClick={() => {
+            if (selectedId === r.id) setSelectedId(null);
+            else void openReservation(r);
+          }}>
+            <span><strong>{r.guest_name} · #{r.id}</strong><small>{r.check_in} → {r.check_out} · Rooms {r.room_ids.map(id => roomById.get(id)?.number ?? id).join(', ') || 'unassigned'}</small></span>
+            <span className={`reservation-status status-${r.status}`}>{r.status.replace(/_/g, ' ')}</span>
+          </button>) : <p className="muted">{searchNeedle ? 'No reservations match your search.' : 'No active reservations.'}</p>}
         </div>
 
         {selected && <div className="panel reservation-detail-panel">
@@ -422,11 +447,12 @@ export default function ReservationsPMSView({ user, guests, rooms, roomTypes, re
         </div>}
       </div>
 
-      {canOperate && <form className="panel form-panel" onSubmit={createReservation}>
-        <div className="panel-head"><h2>New reservation</h2><span>Multi-room</span></div>
+      {canOperate && <form id="new-reservation" tabIndex={-1} className="panel form-panel" onSubmit={createReservation}>
+        <div className="panel-head"><h2>New reservation</h2></div>
         <label>Booking guest<GuestSearch guests={guests} value={bookingGuest} onChange={value => { setBookingGuest(value); setAllocations(current => current.map(a => ({ ...a, occupantId: a.occupantId || value }))); }} api={api} placeholder="Search guest name or phone" /></label>
-        <div className="two-col"><label>Check-in<input type="date" value={checkIn} onChange={e => setCheckIn(e.target.value)} required /></label><label>Check-out<input type="date" value={checkOut} onChange={e => setCheckOut(e.target.value)} required /></label></div>
-        <button type="button" className="secondary-button" onClick={findAvailable}>Check room availability</button>
+        <div className="two-col"><label>Check-in<input type="date" value={checkIn} onChange={e => { setCheckIn(e.target.value); resetRoomSelection(); }} disabled={checkingRooms || busy} required /></label><label>Check-out<input type="date" value={checkOut} onChange={e => { setCheckOut(e.target.value); resetRoomSelection(); }} disabled={checkingRooms || busy} required /></label></div>
+        <button type="button" className="secondary-button" onClick={findAvailable} disabled={checkingRooms || busy}>{checkingRooms ? 'Checking rooms…' : 'Check room availability'}</button>
+        <div className="availability-feedback" role="status">{availabilityMessage}</div>
         {available.length > 0 && <div className="availability-picker">{available.map(room => <button type="button" key={room.id} className={allocations.some(a => a.roomId === room.id) ? 'selected' : ''} onClick={() => addRoom(room)}><strong>{room.number}</strong><span>{typeById.get(room.room_type_id)?.name ?? 'Room'} · {money(Number(typeById.get(room.room_type_id)?.base_rate ?? 0))}</span></button>)}</div>}
         {allocations.length > 0 && <div className="reservation-list">{allocations.map(a => { const room = rooms.find(r => r.id === a.roomId)!; return <article key={a.roomId}><div style={{ width: '100%' }}><div style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}><strong>Room {room.number}</strong><button type="button" className="link-button" onClick={() => removeRoom(a.roomId)}>Remove</button></div><div className="two-col" style={{ marginTop: 8 }}><label>Occupant<GuestSearch guests={guests} value={a.occupantId} onChange={value => updateAllocation(a.roomId, { occupantId: value })} api={api} placeholder="Search occupant name or phone" /></label><label>Negotiated rate<input type="number" min="0" step="0.01" value={a.rate} onChange={e => updateAllocation(a.roomId, { rate: e.target.value })} /></label></div><div className="two-col"><label>Discount %<input type="number" min="0" max="100" step="0.01" value={a.discountPercent} onChange={e => updateAllocation(a.roomId, { discountPercent: e.target.value })} /></label><label>Fixed discount<input type="number" min="0" step="0.01" value={a.fixedDiscount} onChange={e => updateAllocation(a.roomId, { fixedDiscount: e.target.value })} /></label></div><div className="muted" style={{ marginTop: 8, fontSize: 13 }}>{(() => { const gross = Number(a.rate || 0); const pct = Math.min(gross, gross * Number(a.discountPercent || 0) / 100); const fixed = Math.max(0, Number(a.fixedDiscount || 0)); const totalDiscount = Math.min(gross, pct + fixed); return <>Discount: {money(pct)} + {money(fixed)} = {money(totalDiscount)} · Net: {money(gross - totalDiscount)}</>; })()}</div></div></article>; })}</div>}
         <div className="two-col"><label>Payment policy<select value={paymentPolicy} onChange={e => setPaymentPolicy(e.target.value)}><option value="at_booking">At booking</option><option value="at_checkin">At check-in</option><option value="at_checkout">At check-out</option><option value="partial">Partial / staged</option></select></label><label>Deposit received<input type="number" min="0" step="0.01" value={deposit} onChange={e => setDeposit(e.target.value)} /></label></div>

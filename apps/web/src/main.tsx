@@ -2,12 +2,12 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import './styles.css';
 import './frontdesk.css';
-import './pms-layout.css';
 import BillingView from './BillingView';
 import HousekeepingView from './HousekeepingView';
 import ReportsView from './ReportsView';
 import BackupView from './BackupView';
-import PMSLayout from './PMSLayout';
+import PMSLayout, { Brand, type PMSView } from './PMSLayout';
+import './hospitality.css';
 import ReservationsPMSView from './ReservationsPMSView';
 import FrontDeskPMSView from './FrontDeskPMSView';
 
@@ -25,11 +25,11 @@ type DashboardFinance = { payments_received: number; payments_refunded: number; 
 type DashboardClosingPack = { report: { revenue: { room: number; gross: number }; payments: Record<string, number>; outstanding: number; occupancy: { total_rooms: number; occupied_rooms: number }; finance?: { reconciliation_status?: string } } };
 type DashboardHistoryDay = { date: string; occupancy: number; room_revenue: number | null; adr: number | null; revpar: number | null; total_revenue: number; payments: number; outstanding: number; closed: boolean };
 type AuthMode = 'login' | 'bootstrap';
-type View = 'Dashboard' | 'Rooms' | 'Guests' | 'Reservations' | 'Front Desk' | 'Housekeeping' | 'Reports' | 'Billing' | 'Backup';
+type View = PMSView;
 type ApiError = Error & { status?: number; authToken?: string | null };
 
 const TOKEN_KEY = 'la_serene_access_token';
-const modules: View[] = ['Dashboard', 'Rooms', 'Guests', 'Reservations', 'Front Desk', 'Housekeeping', 'Reports', 'Billing', 'Backup'];
+const modules: View[] = ['Dashboard', 'Front Desk', 'Reservations', 'Rooms', 'Guests', 'Housekeeping', 'Billing', 'Reports', 'Backup'];
 const statuses = ['available', 'reserved', 'occupied', 'dirty', 'out_of_order'] as const;
 
 function sortRooms(rooms: Room[]): Room[] {
@@ -53,7 +53,7 @@ async function api<T>(path: string, options: RequestInit = {}): Promise<T> {
   return response.json() as Promise<T>;
 }
 
-function AuthScreen({ mode, setMode, onAuthenticated }: { mode: AuthMode; setMode: (mode: AuthMode) => void; onAuthenticated: (user: User, token: string) => void }) {
+function AuthScreen({ mode, setMode, onAuthenticated, connectionError }: { connectionError: string; mode: AuthMode; setMode: (mode: AuthMode) => void; onAuthenticated: (user: User, token: string) => void }) {
   const [username, setUsername] = useState(''); const [password, setPassword] = useState(''); const [setupToken, setSetupToken] = useState('');
   const [organizationName, setOrganizationName] = useState(''); const [organizationSlug, setOrganizationSlug] = useState('');
   const [propertyName, setPropertyName] = useState(''); const [propertyCode, setPropertyCode] = useState(''); const [propertySlug, setPropertySlug] = useState('');
@@ -67,15 +67,17 @@ function AuthScreen({ mode, setMode, onAuthenticated }: { mode: AuthMode; setMod
       onAuthenticated({ id: login.user_id, username: login.username, role: login.role }, login.access_token);
     } catch (err) { setError(err instanceof Error ? err.message : 'Something went wrong'); } finally { setBusy(false); }
   }
-  return <main className="auth-shell"><section className="auth-card"><p className="eyebrow">HIGHFLY HOSPITALITY</p><h1>{mode === 'bootstrap' ? 'Set up your hospitality workspace' : 'Welcome back'}</h1><p className="muted">{mode === 'bootstrap' ? 'Create the first administrator, organization, and property for this installation.' : 'Sign in to continue to operations.'}</p><form onSubmit={submit} className="auth-form">
+  return <main className="auth-shell"><section className="auth-card">
+    <aside className="auth-brand-panel"><Brand /><div><p>Hotel operations</p><h2>Run your property from one workspace.</h2><ul><li>Reservations and reception</li><li>Room readiness and housekeeping</li><li>Guest billing and daily closing</li></ul></div></aside>
+    <div className="auth-card-body"><h1>{mode === 'bootstrap' ? 'Set up your hospitality workspace' : 'Sign in to Highfly'}</h1><p className="muted">{mode === 'bootstrap' ? 'Create the first administrator, organization, and property for this installation.' : 'Use the account provided by your property administrator.'}</p><form onSubmit={submit} className="auth-form">
     {mode === 'bootstrap' && <><label>Initial setup token<input type="password" value={setupToken} onChange={e => setSetupToken(e.target.value)} required minLength={32} autoComplete="off" /><small>Enter the HMS_BOOTSTRAP_TOKEN configured for this installation.</small></label><label>Organization name<input value={organizationName} onChange={e => setOrganizationName(e.target.value)} required maxLength={160} /></label><label>Organization slug<input value={organizationSlug} onChange={e => setOrganizationSlug(e.target.value.toLowerCase().replace(/[^a-z0-9-]/g, '-'))} pattern="[a-z0-9]+(?:-[a-z0-9]+)*" required maxLength={120} /></label><label>First property name<input value={propertyName} onChange={e => setPropertyName(e.target.value)} required maxLength={160} /></label><label>Property code<input value={propertyCode} onChange={e => setPropertyCode(e.target.value.toUpperCase().replace(/[^A-Z0-9_-]/g, ''))} pattern="[A-Za-z0-9_-]{1,60}" required maxLength={60} /></label><label>Property slug<input value={propertySlug} onChange={e => setPropertySlug(e.target.value.toLowerCase().replace(/[^a-z0-9-]/g, '-'))} pattern="[a-z0-9]+(?:-[a-z0-9]+)*" required maxLength={120} /></label><div className="form-row"><label>Timezone<select value={timezone} onChange={e => setTimezone(e.target.value)} required><option value="Asia/Karachi">Pakistan Standard Time — Asia/Karachi</option><option value="UTC">Coordinated Universal Time — UTC</option><option value="Asia/Dubai">Gulf Standard Time — Asia/Dubai</option><option value="Asia/Riyadh">Arabia Standard Time — Asia/Riyadh</option><option value="Asia/Kolkata">India Standard Time — Asia/Kolkata</option><option value="Asia/Dhaka">Bangladesh Standard Time — Asia/Dhaka</option><option value="Asia/Bangkok">Indochina Time — Asia/Bangkok</option><option value="Asia/Singapore">Singapore Time — Asia/Singapore</option><option value="Asia/Hong_Kong">Hong Kong Time — Asia/Hong_Kong</option><option value="Asia/Tokyo">Japan Standard Time — Asia/Tokyo</option><option value="Asia/Seoul">Korea Standard Time — Asia/Seoul</option><option value="Asia/Jerusalem">Israel Time — Asia/Jerusalem</option><option value="Europe/Istanbul">Türkiye Time — Europe/Istanbul</option><option value="Europe/London">United Kingdom — Europe/London</option><option value="Europe/Paris">Central European Time — Europe/Paris</option><option value="Europe/Berlin">Central European Time — Europe/Berlin</option><option value="Europe/Moscow">Moscow Standard Time — Europe/Moscow</option><option value="Africa/Cairo">Egypt Time — Africa/Cairo</option><option value="Africa/Johannesburg">South Africa Standard Time — Africa/Johannesburg</option><option value="America/New_York">Eastern Time — America/New_York</option><option value="America/Chicago">Central Time — America/Chicago</option><option value="America/Denver">Mountain Time — America/Denver</option><option value="America/Los_Angeles">Pacific Time — America/Los_Angeles</option><option value="America/Toronto">Eastern Time — America/Toronto</option><option value="America/Vancouver">Pacific Time — America/Vancouver</option><option value="America/Mexico_City">Central Mexico — America/Mexico_City</option><option value="America/Sao_Paulo">Brasília Time — America/Sao_Paulo</option><option value="Australia/Perth">Australian Western Time — Australia/Perth</option><option value="Australia/Sydney">Australian Eastern Time — Australia/Sydney</option><option value="Pacific/Auckland">New Zealand Time — Pacific/Auckland</option></select></label><label>Currency<select value={currency} onChange={e => setCurrency(e.target.value)} required><option value="PKR">PKR — Pakistani Rupee</option><option value="USD">USD — US Dollar</option><option value="EUR">EUR — Euro</option><option value="GBP">GBP — Pound Sterling</option><option value="AED">AED — UAE Dirham</option><option value="SAR">SAR — Saudi Riyal</option><option value="QAR">QAR — Qatari Riyal</option><option value="KWD">KWD — Kuwaiti Dinar</option><option value="BHD">BHD — Bahraini Dinar</option><option value="OMR">OMR — Omani Rial</option><option value="INR">INR — Indian Rupee</option><option value="BDT">BDT — Bangladeshi Taka</option><option value="CNY">CNY — Chinese Yuan</option><option value="JPY">JPY — Japanese Yen</option><option value="SGD">SGD — Singapore Dollar</option><option value="MYR">MYR — Malaysian Ringgit</option><option value="TRY">TRY — Turkish Lira</option><option value="AUD">AUD — Australian Dollar</option><option value="CAD">CAD — Canadian Dollar</option><option value="NZD">NZD — New Zealand Dollar</option><option value="ZAR">ZAR — South African Rand</option><option value="CHF">CHF — Swiss Franc</option><option value="THB">THB — Thai Baht</option><option value="IDR">IDR — Indonesian Rupiah</option><option value="PHP">PHP — Philippine Peso</option><option value="MXN">MXN — Mexican Peso</option><option value="BRL">BRL — Brazilian Real</option><option value="EGP">EGP — Egyptian Pound</option></select></label></div></>}
-    <label>Username<input value={username} onChange={e => setUsername(e.target.value)} required minLength={3} maxLength={80} /></label><label>Password<input type="password" value={password} onChange={e => setPassword(e.target.value)} required minLength={mode === 'bootstrap' ? 8 : 1} /></label>{error && <p className="form-error">{error}</p>}<button className="primary-button" disabled={busy}>{busy ? 'Please wait…' : mode === 'bootstrap' ? 'Create workspace' : 'Sign in'}</button>
-  </form>{mode === 'bootstrap' ? <p className="muted">Already initialized? <button type="button" className="text-button" onClick={() => setMode('login')}>Sign in</button></p> : <p className="muted">First time here? <button type="button" className="text-button" onClick={() => setMode('bootstrap')}>Set up workspace</button></p>}</section></main>;
+    <label>Username<input value={username} onChange={e => setUsername(e.target.value)} required minLength={3} maxLength={80} autoComplete="username" /></label><label>Password<input type="password" value={password} onChange={e => setPassword(e.target.value)} required minLength={mode === 'bootstrap' ? 8 : 1} autoComplete={mode === 'bootstrap' ? 'new-password' : 'current-password'} /></label>{(error || connectionError) && <p className="form-error" role="alert">{error || connectionError}</p>}<button className="primary-button" disabled={busy}>{busy ? 'Please wait…' : mode === 'bootstrap' ? 'Create workspace' : 'Sign in'}</button>
+  </form>{mode === 'bootstrap' ? <p className="muted">Already initialized? <button type="button" className="text-button" onClick={() => setMode('login')}>Sign in</button></p> : <p className="muted">First time here? <button type="button" className="text-button" onClick={() => setMode('bootstrap')}>Set up workspace</button></p>}</div></section></main>;
 }
 
 function formatDashboardDate(value: string) {
   const [year, month, day] = value.split('-').map(Number);
-  return new Intl.DateTimeFormat('en-GB', { day: '2-digit', month: 'short' }).format(new Date(Date.UTC(year, month - 1, day)));
+  return new Intl.DateTimeFormat('en-GB', { day: '2-digit', month: 'short', timeZone: 'UTC' }).format(new Date(Date.UTC(year, month - 1, day)));
 }
 
 function previousBusinessDates(endDate: string, count: number) {
@@ -122,33 +124,15 @@ function DashboardView({ dashboard, management, finance, history, rooms, roomTyp
   const revenuePoints = history.map((day, index) => ({ ...day, x: history.length === 1 ? 50 : 10 + (index / (history.length - 1)) * 80, y: 92 - (Math.max(0, day.total_revenue) / chartMaxRevenue) * 72 }));
   const revenuePath = revenuePoints.map((point, index) => `${index ? 'L' : 'M'} ${point.x} ${point.y}`).join(' ');
   const kpis = historical
-    ? [['Occupancy', `${occupancy.toFixed(1)}%`], ['Room revenue', Number(report?.revenue?.room || 0).toFixed(2)], ['ADR', occupied ? (Number(report?.revenue?.room || 0) / occupied).toFixed(2) : '—'], ['RevPAR', totalRooms ? (Number(report?.revenue?.room || 0) / totalRooms).toFixed(2) : '—'], ['Payments received', Number(report?.payments?.total || 0).toFixed(2)], ['Outstanding', Number(report?.outstanding || 0).toFixed(2)]]
-    : [['Occupancy', `${occupancy.toFixed(1)}%`], ['Room revenue', management ? Number(management.revenue.room).toFixed(2) : '—'], ['ADR', management ? Number(management.revenue.adr).toFixed(2) : '—'], ['RevPAR', management ? Number(management.revenue.revpar).toFixed(2) : '—'], ['Payments received', finance ? Number(finance.payments_received).toFixed(2) : '—'], ['Outstanding', management ? Number(management.receivables.outstanding).toFixed(2) : '—']];
+    ? [['Occupancy', `${occupancy.toFixed(1)}%`], ['Room revenue', Number(report?.revenue?.room || 0).toFixed(2)], ['Average daily rate', occupied ? (Number(report?.revenue?.room || 0) / occupied).toFixed(2) : '—'], ['Revenue per available room', totalRooms ? (Number(report?.revenue?.room || 0) / totalRooms).toFixed(2) : '—'], ['Payments received', Number(report?.payments?.total || 0).toFixed(2)], ['Outstanding', Number(report?.outstanding || 0).toFixed(2)]]
+    : [['Occupancy', `${occupancy.toFixed(1)}%`], ['Room revenue', management ? Number(management.revenue.room).toFixed(2) : '—'], ['Average daily rate', management ? Number(management.revenue.adr).toFixed(2) : '—'], ['Revenue per available room', management ? Number(management.revenue.revpar).toFixed(2) : '—'], ['Payments received', finance ? Number(finance.payments_received).toFixed(2) : '—'], ['Outstanding', management ? Number(management.receivables.outstanding).toFixed(2) : '—']];
 
   const roomLabel = (status: string) => status.replace(/_/g, ' ');
   const reservationGuest = (r: Reservation) => r.guest_name || 'Guest';
   const reservationRooms = (r: Reservation) => r.room_ids.length ? r.room_ids.map(id => rooms.find(room => room.id === id)?.number || String(id)).join(', ') : '—';
 
   return <>
-    <section className={`dashboard-hero dashboard-hero-final ${historical ? 'historical' : 'live'}`}>
-      <div className="dashboard-hero-copy">
-        <p className="dashboard-hero-eyebrow">{historical ? 'Archived hotel performance' : 'Live hotel operations'}</p>
-        <h2>{historical ? 'Closing snapshot' : 'Operations at a glance'}</h2>
-        <span>{historical ? `Daily Closing record · ${formatDashboardDate(selectedDate!)}` : 'Revenue, occupancy, rooms and front-desk activity in one view.'}</span>
-      </div>
-      <div className="dashboard-hero-meta">
-        <div className={`dashboard-mode-badge ${historical ? 'historical' : 'live'}`}>{historical ? 'HISTORICAL · CLOSED' : 'LIVE · BUSINESS DATE'}</div>
-        <div className="dashboard-hero-stat"><span>Occupancy</span><strong>{occupancy.toFixed(1)}%</strong></div>
-        <div className="dashboard-hero-stat"><span>Rooms</span><strong>{totalRooms}</strong></div>
-      </div>
-    </section>
-
-    {historical && <div className="dashboard-history-banner"><strong>Historical View · {formatDashboardDate(selectedDate!)}</strong><span>Archived closing figures only. Current room-level operations are intentionally excluded.</span></div>}
-
-    <section className="dashboard-attention-strip">
-      <div><span className="dashboard-attention-icon">!</span><div><strong>Operational attention</strong><small>{historical ? 'Historical mode shows archived closing figures only.' : `${dashboard?.dirty_rooms ?? 0} room${(dashboard?.dirty_rooms ?? 0) === 1 ? '' : 's'} need cleaning · ${dashboard?.arrivals_today ?? arrivals.length} arrival${(dashboard?.arrivals_today ?? arrivals.length) === 1 ? '' : 's'} · ${dashboard?.departures_today ?? departures.length} departure${(dashboard?.departures_today ?? departures.length) === 1 ? '' : 's'}`}</small></div></div>
-      {!historical && <div className="dashboard-attention-metrics"><span>Rooms <strong>{totalRooms}</strong></span><span>In house <strong>{dashboard?.in_house_guests ?? inHouse.length}</strong></span><span>Dirty <strong>{dashboard?.dirty_rooms ?? 0}</strong></span></div>}
-    </section>
+    {historical && <div className="dashboard-history-banner"><strong>Closed business date</strong><span>Showing archived figures from daily closing.</span></div>}
     <section className="dashboard-kpi-grid">{kpis.map(([name, value]) => <article className="dashboard-kpi" key={name as string}><span>{name}</span><strong>{value}</strong></article>)}</section>
 
     <section className="dashboard-main-grid">
@@ -192,7 +176,7 @@ function DashboardView({ dashboard, management, finance, history, rooms, roomTyp
     </section>}
 
     {!historical && <section className="dashboard-two-grid">
-      <section className="panel"><div className="panel-head"><div><p className="muted">Financial controls</p><h2>Hotel performance</h2></div><span>{management?.finance.reconciliation_status || 'Loading'}</span></div><div className="dashboard-control-grid"><div><span>Total revenue</span><strong>PKR {management ? Number(management.revenue.total).toLocaleString('en-PK') : '—'}</strong></div><div><span>Ledger</span><strong>{management ? (management.finance.ledger_balanced ? 'Balanced' : 'Review') : '—'}</strong></div><div><span>Revenue difference</span><strong>PKR {management ? Number(management.finance.revenue_difference).toLocaleString('en-PK') : '—'}</strong></div><div><span>Cash difference</span><strong>PKR {management ? Number(management.finance.cash_difference).toLocaleString('en-PK') : '—'}</strong></div><div><span>Room charges pending</span><strong>{management?.period.posting_open ? 'Yes' : 'No'}</strong></div><div><span>Guest outstanding</span><strong>PKR {management ? Number(management.receivables.outstanding).toLocaleString('en-PK') : '—'}</strong></div></div>{management?.period.posting_open && <p className="dashboard-audit-note">The business date is still open. Room revenue remains based on posted production data; pending Night Audit charges are not invented or pre-posted.</p>}</section>
+      <section className="panel"><div className="panel-head"><div><p className="muted">Financial controls</p><h2>Hotel performance</h2></div><span>{management?.finance.reconciliation_status || 'Loading'}</span></div><div className="dashboard-control-grid"><div><span>Total revenue</span><strong>PKR {management ? Number(management.revenue.total).toLocaleString('en-PK') : '—'}</strong></div><div><span>Ledger</span><strong>{management ? (management.finance.ledger_balanced ? 'Balanced' : 'Review') : '—'}</strong></div><div><span>Revenue difference</span><strong>PKR {management ? Number(management.finance.revenue_difference).toLocaleString('en-PK') : '—'}</strong></div><div><span>Cash difference</span><strong>PKR {management ? Number(management.finance.cash_difference).toLocaleString('en-PK') : '—'}</strong></div><div><span>Room charges pending</span><strong>{management?.period.posting_open ? 'Yes' : 'No'}</strong></div><div><span>Guest outstanding</span><strong>PKR {management ? Number(management.receivables.outstanding).toLocaleString('en-PK') : '—'}</strong></div></div>{management?.period.posting_open && <p className="dashboard-audit-note">Room revenue includes posted charges. Pending room charges appear after daily closing.</p>}</section>
 
       <section className="panel"><div className="panel-head"><div><p className="muted">End of day</p><h2>Night Audit</h2></div><span>{management?.period.posting_open ? 'OPEN' : 'READY'}</span></div><div className="dashboard-control-grid"><div><span>Business date</span><strong>{dashboard?.business_date || '—'}</strong></div><div><span>Posting status</span><strong>{management?.period.posting_open ? 'Open' : 'Closed'}</strong></div><div><span>Daily closing</span><strong>{management?.period.posting_open ? 'Pending' : 'Completed'}</strong></div><div><span>Reconciliation</span><strong>{management?.finance.reconciliation_status || '—'}</strong></div></div></section>
     </section>}
@@ -330,11 +314,11 @@ function GuestsView({ user, guests, setGuests, reservations, onRefresh }: { user
 
   return <section className="page">
     <div className="page-heading">
-      <div><p className="muted">Guest master records</p><h2>Guests</h2></div>
-      <div className="guest-heading-actions"><span className="room-count">{total.toLocaleString()} records</span>{canManage && <button className="primary-button" type="button" onClick={cancelEdit}>+ New guest</button>}</div>
+      <div><h2>Guest directory</h2></div>
+      <div className="guest-heading-actions"><span className="room-count">{total.toLocaleString()} records</span>{canManage && <button className="primary-button" type="button" onClick={() => { cancelEdit(); document.getElementById('guest-form')?.focus(); }}>New guest</button>}</div>
     </div>
 
-    {message && <p className="notice">{message}</p>}
+    {message && <p className="notice" role="status">{message}</p>}
 
     <div className="guest-directory panel">
       <div className="guest-toolbar">
@@ -350,7 +334,7 @@ function GuestsView({ user, guests, setGuests, reservations, onRefresh }: { user
         {query && <button className="secondary-button" type="button" onClick={() => setQuery('')}>Clear</button>}
       </form>
 
-      <div className="guest-table-wrap">
+      <div className="guest-table-wrap" tabIndex={0} role="region" aria-label="Guest directory table">
         <table className="guest-table">
           <thead><tr><th>Guest</th><th>Phone</th><th>Email</th><th>Location</th><th>ID document</th><th></th></tr></thead>
           <tbody>
@@ -387,8 +371,8 @@ function GuestsView({ user, guests, setGuests, reservations, onRefresh }: { user
       </div>
     </section>}
 
-    {canManage && <form className="panel form-panel guest-form-panel" onSubmit={editingGuest ? update : create}>
-      <div className="panel-head"><div><p className="muted">{editingGuest ? 'Update master record' : 'Create a new master record'}</p><h2>{editingGuest ? 'Edit guest' : 'New guest'}</h2></div>{editingGuest && <button className="link-button" type="button" onClick={cancelEdit}>Cancel</button>}</div>
+    {canManage && <form id="guest-form" tabIndex={-1} className="panel form-panel guest-form-panel" onSubmit={editingGuest ? update : create}>
+      <div className="panel-head"><div><h2>{editingGuest ? 'Edit guest' : 'New guest'}</h2></div>{editingGuest && <button className="link-button" type="button" onClick={cancelEdit}>Cancel</button>}</div>
       {duplicateMatches.length > 0 && <div className="duplicate-warning"><strong>Possible existing guest</strong><span>We found a matching phone number or ID document. Use the existing record if this is the same person.</span>{duplicateMatches.map(match => <div className="duplicate-row" key={match.id}><div><strong>{match.full_name}</strong><span>{match.phone || 'No phone'} · {match.id_document || 'No ID document'}</span></div><button className="secondary-button" type="button" onClick={() => startEdit(match)}>Open record</button></div>)}</div>}
       {([['full_name','Full name'],['phone','Phone'],['email','Email'],['address','Address'],['id_document','ID document']] as const).map(([key,label]) => <label key={key}>{label}{key === 'address' ? <textarea value={form[key]} onChange={e => setForm({ ...form, [key]: e.target.value })} rows={3} /> : <input type={key === 'email' ? 'email' : 'text'} value={form[key]} onChange={e => setForm({ ...form, [key]: e.target.value })} required={key === 'full_name'} />}</label>)}
       <p className="muted">Guest identity and contact details are maintained here. Reservations, Front Desk and Billing use this master record.</p>
@@ -409,9 +393,9 @@ function RoomsView({ user, rooms, setRooms, roomTypes, onRefresh }: { user: User
   const visible = filter === 'all' ? rooms : rooms.filter(r => r.status === filter);
   const label = (s: string) => s.replace(/_/g, ' ');
   return <section className="page rooms-page">
-    <div className="page-heading"><div><p className="muted">Inventory & housekeeping</p><h2>Rooms</h2></div><span className="room-count">{rooms.length} rooms</span></div>
-    {message && <p className="notice">{message}</p>}
-    <div className="room-status-summary">{statuses.map(status => <button type="button" key={status} className={filter === status ? 'active' : ''} onClick={() => setFilter(filter === status ? 'all' : status)}><i className={`room-status-dot room-status-${status}`} /><span>{label(status)}</span><strong>{counts[status] || 0}</strong></button>)}</div>
+    <div className="page-heading"><div><h2>Room inventory</h2></div><span className="room-count">{rooms.length} rooms</span></div>
+    {message && <p className="notice" role="status">{message}</p>}
+    <div className="room-status-summary">{statuses.map(status => <button type="button" key={status} aria-pressed={filter === status} className={filter === status ? 'active' : ''} onClick={() => setFilter(filter === status ? 'all' : status)}><i className={`room-status-dot room-status-${status}`} /><span>{label(status)}</span><strong>{counts[status] || 0}</strong></button>)}</div>
     <div className="room-layout rooms-workspace">
       <div className="panel room-map-panel">
         <div className="panel-head"><div><p className="muted">Live inventory</p><h2>{filter === 'all' ? 'Room map' : `${label(filter)} rooms`}</h2></div><select aria-label="Filter rooms by status" value={filter} onChange={e => setFilter(e.target.value)}><option value="all">All statuses</option>{statuses.map(s => <option key={s} value={s}>{label(s)}</option>)}</select></div>
@@ -434,6 +418,7 @@ function RoomsView({ user, rooms, setRooms, roomTypes, onRefresh }: { user: User
 function App() {
   const [user, setUser] = useState<User | null>(null); const [management, setManagement] = useState<ManagementReport | null>(null); const [dashboardFinance, setDashboardFinance] = useState<DashboardFinance | null>(null); const [dashboardDate, setDashboardDate] = useState<string | null>(null); const [dashboardHistoricalPack, setDashboardHistoricalPack] = useState<DashboardClosingPack | null>(null); const [dashboardHistory, setDashboardHistory] = useState<DashboardHistoryDay[]>([]); const [authMode, setAuthMode] = useState<AuthMode>('login'); const [checking, setChecking] = useState(true); const [dashboard, setDashboard] = useState<Dashboard | null>(null); const [rooms, setRooms] = useState<Room[]>([]); const [roomTypes, setRoomTypes] = useState<RoomType[]>([]); const [guests, setGuests] = useState<Guest[]>([]); const [reservations, setReservations] = useState<Reservation[]>([]); const [frontDesk, setFrontDesk] = useState<FrontDeskData>({ arrivals: [], departures: [], in_house: [] }); const [billing, setBilling] = useState<BillingSummary[]>([]); const [view, setView] = useState<View>('Dashboard'); const [error, setError] = useState('');
   const refreshGeneration = useRef(0);
+  const [propertyName, setPropertyName] = useState<string>();
   const visibleModules = user?.role === 'admin' ? modules : user?.role === 'reception' ? modules.filter(module => module !== 'Backup') : modules.filter(module => module !== 'Billing' && module !== 'Reports' && module !== 'Backup');
 
   function isCurrentSession(token: string | null, generation: number) {
@@ -538,7 +523,7 @@ function App() {
   useEffect(() => {
     const token = localStorage.getItem(TOKEN_KEY);
     if (!token) {
-      api<{ initialized: boolean }>('/api/auth/setup-status').then(s => setAuthMode(s.initialized ? 'login' : 'bootstrap')).catch(() => setError('Backend is not running.')).finally(() => setChecking(false));
+      api<{ initialized: boolean }>('/api/auth/setup-status').then(s => setAuthMode(s.initialized ? 'login' : 'bootstrap')).catch(() => setError('The service is unavailable. Try refreshing this page.')).finally(() => setChecking(false));
       return;
     }
 
@@ -553,6 +538,11 @@ function App() {
   useEffect(() => {
     if (!user) return;
     refresh().catch(err => setError(err instanceof Error ? err.message : 'Unable to load hotel data'));
+    const controller = new AbortController();
+    api<{ property_name?: string }>('/api/settings/effective', { signal: controller.signal })
+      .then(settings => { if (!controller.signal.aborted) setPropertyName(settings.property_name); })
+      .catch(() => { /* Property context is optional on older installations. */ });
+    return () => controller.abort();
   }, [user]);
 
   useEffect(() => {
@@ -600,15 +590,52 @@ function App() {
 
   function logout() {
     refreshGeneration.current += 1;
-    localStorage.removeItem(TOKEN_KEY); setUser(null); setDashboard(null); setManagement(null); setDashboardFinance(null); setDashboardDate(null); setDashboardHistoricalPack(null); setDashboardHistory([]); setRooms([]); setRoomTypes([]); setGuests([]); setReservations([]); setFrontDesk({ arrivals: [], departures: [], in_house: [] }); setBilling([]); setAuthMode('login');
+    localStorage.removeItem(TOKEN_KEY); setPropertyName(undefined); setError(''); setView('Dashboard'); setUser(null); setDashboard(null); setManagement(null); setDashboardFinance(null); setDashboardDate(null); setDashboardHistoricalPack(null); setDashboardHistory([]); setRooms([]); setRoomTypes([]); setGuests([]); setReservations([]); setFrontDesk({ arrivals: [], departures: [], in_house: [] }); setBilling([]); setAuthMode('login');
   }
 
-  if (checking) return <main className="auth-shell"><p className="muted">Checking local session…</p></main>;
-  if (!user) return <AuthScreen mode={authMode} setMode={setAuthMode} onAuthenticated={authenticated} />;
+  if (checking) return <main className="auth-shell"><p className="muted" role="status">Checking your session…</p></main>;
+  if (!user) return <AuthScreen mode={authMode} setMode={setAuthMode} onAuthenticated={authenticated} connectionError={error} />;
 
-  return <PMSLayout user={user} view={view} modules={visibleModules} onViewChange={setView} onLogout={logout} error={error}>
-      {view === 'Dashboard' && <><section className="welcome dashboard-welcome"><div><p className="muted">{dashboardDate && dashboard && dashboardDate !== dashboard.business_date ? 'Historical dashboard' : 'Operations dashboard'}</p><h2>{dashboardDate && dashboard && dashboardDate !== dashboard.business_date ? `Historical View · ${formatDashboardDate(dashboardDate)}` : dashboard ? `Business date · ${dashboard.business_date}` : 'Loading hotel data…'}</h2></div><div className="dashboard-date-controls"><label>Business date<input type="date" value={dashboardDate || dashboard?.business_date || ''} max={dashboard?.business_date || undefined} onChange={e => void selectDashboardDate(e.target.value)} disabled={!dashboard} /></label><label>Recent dates<select value={dashboardDate || dashboard?.business_date || ''} onChange={e => void selectDashboardDate(e.target.value)} disabled={!dashboard}><option value={dashboard?.business_date || ''}>{dashboard ? `${formatDashboardDate(dashboard.business_date)} · Open / Today` : 'Loading…'}</option>{dashboardHistory.filter(day => day.date !== dashboard?.business_date).reverse().map(day => <option key={day.date} value={day.date}>{formatDashboardDate(day.date)} · {day.closed ? 'Closed' : 'Open'}</option>)}</select></label>{dashboardDate && dashboard && dashboardDate !== dashboard.business_date && <button className="secondary-button" type="button" onClick={returnDashboardToToday}>Return to Today</button>}</div></section><DashboardView dashboard={dashboard} management={management} finance={dashboardFinance} history={dashboardHistory} rooms={rooms} roomTypes={roomTypes} selectedDate={dashboardDate} historicalPack={dashboardHistoricalPack} reservations={reservations} frontDesk={frontDesk} onSelectDate={selectDashboardDate} /></>}{view === 'Rooms' && <RoomsView user={user} rooms={rooms} setRooms={setRooms} roomTypes={roomTypes} onRefresh={refresh} />}{view === 'Guests' && <GuestsView user={user} guests={guests} setGuests={setGuests} reservations={reservations} onRefresh={refresh} />}{view === 'Reservations' && <ReservationsPMSView user={user} guests={guests} rooms={rooms} roomTypes={roomTypes} reservations={reservations} onRefresh={refresh} api={api} />}{view === 'Front Desk' && <FrontDeskPMSView user={user} data={frontDesk} rooms={rooms} reservations={reservations} guests={guests} roomTypes={roomTypes} onRefresh={refresh} api={api} />}{view === 'Housekeeping' && <HousekeepingView userRole={user.role} api={api} onRefresh={refresh} />}{view === 'Reports' && <ReportsView api={api} />}{view === 'Billing' && <BillingView userRole={user.role} summaries={billing} onRefresh={refresh} api={api} />}{view === 'Backup' && <BackupView api={api} />}
-    </PMSLayout>;
+  const currentBusinessDate = dashboard?.business_date;
+  const displayDate = dashboardDate || currentBusinessDate || '';
+  const viewingArchive = Boolean(dashboardDate && currentBusinessDate && dashboardDate !== currentBusinessDate);
+
+  return <PMSLayout user={user} propertyName={propertyName} view={view} modules={visibleModules} onViewChange={setView} onLogout={logout} error={error}>
+    {view === 'Dashboard' && <>
+      <section className="welcome dashboard-welcome">
+        <h2>{currentBusinessDate ? (viewingArchive ? `Closed on ${formatDashboardDate(displayDate)}` : `Business date ${currentBusinessDate}`) : error ? 'Unable to load hotel data' : 'Loading hotel data…'}</h2>
+        <div className="dashboard-date-controls">
+          <label>Business date<input type="date" value={displayDate} max={currentBusinessDate} onChange={e => void selectDashboardDate(e.target.value)} disabled={!dashboard} /></label>
+          <label>Recent dates
+            <select value={displayDate} onChange={e => void selectDashboardDate(e.target.value)} disabled={!dashboard}>
+              <option value={currentBusinessDate || ''}>{currentBusinessDate ? `${formatDashboardDate(currentBusinessDate)} · Current` : '—'}</option>
+              {dashboardHistory.filter(day => day.date !== currentBusinessDate).reverse().map(day => <option key={day.date} value={day.date}>{formatDashboardDate(day.date)} · {day.closed ? 'Closed' : 'Open'}</option>)}
+              {viewingArchive && !dashboardHistory.some(day => day.date === displayDate) && <option value={displayDate}>{formatDashboardDate(displayDate)} · Closed</option>}
+            </select>
+          </label>
+          {viewingArchive && <button className="secondary-button" type="button" onClick={returnDashboardToToday}>Return to current date</button>}
+        </div>
+      </section>
+      {dashboard && !viewingArchive && <section className="shift-overview" aria-label="Shift tasks">
+        <div className="shift-heading"><h2>Today’s shift</h2><button className="shift-link" type="button" onClick={() => setView('Reservations')}>Open reservations <span aria-hidden="true">→</span></button></div>
+        <div className="shift-cards">
+          <button type="button" onClick={() => setView('Front Desk')}><span>Arrivals expected</span><strong>{dashboard.arrivals_today}</strong><small>Front desk <span aria-hidden="true">→</span></small></button>
+          <button type="button" onClick={() => setView('Front Desk')}><span>Departures due</span><strong>{dashboard.departures_today}</strong><small>Front desk <span aria-hidden="true">→</span></small></button>
+          <button type="button" onClick={() => setView('Housekeeping')}><span>Rooms to clean</span><strong>{dashboard.dirty_rooms}</strong><small>Housekeeping <span aria-hidden="true">→</span></small></button>
+          <button type="button" onClick={() => setView('Rooms')}><span>Rooms available</span><strong>{dashboard.available_rooms}</strong><small>Room inventory <span aria-hidden="true">→</span></small></button>
+        </div>
+      </section>}
+      {dashboard && <DashboardView dashboard={dashboard} management={management} finance={dashboardFinance} history={dashboardHistory} rooms={rooms} roomTypes={roomTypes} selectedDate={dashboardDate} historicalPack={dashboardHistoricalPack} reservations={reservations} frontDesk={frontDesk} onSelectDate={selectDashboardDate} />}
+    </>}
+    {view === 'Rooms' && <RoomsView user={user} rooms={rooms} setRooms={setRooms} roomTypes={roomTypes} onRefresh={refresh} />}
+    {view === 'Guests' && <GuestsView user={user} guests={guests} setGuests={setGuests} reservations={reservations} onRefresh={refresh} />}
+    {view === 'Reservations' && <ReservationsPMSView user={user} guests={guests} rooms={rooms} roomTypes={roomTypes} reservations={reservations} onRefresh={refresh} api={api} />}
+    {view === 'Front Desk' && <FrontDeskPMSView user={user} data={frontDesk} rooms={rooms} reservations={reservations} guests={guests} roomTypes={roomTypes} onRefresh={refresh} api={api} />}
+    {view === 'Housekeeping' && <HousekeepingView userRole={user.role} api={api} onRefresh={refresh} />}
+    {view === 'Reports' && <ReportsView api={api} />}
+    {view === 'Billing' && <BillingView userRole={user.role} summaries={billing} onRefresh={refresh} api={api} />}
+    {view === 'Backup' && <BackupView api={api} />}
+  </PMSLayout>;
 }
 
 createRoot(document.getElementById('root')!).render(<React.StrictMode><App /></React.StrictMode>);

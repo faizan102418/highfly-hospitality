@@ -1,10 +1,11 @@
-import React from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import './ui-foundation.css';
 
 export type PMSView = 'Dashboard' | 'Rooms' | 'Guests' | 'Reservations' | 'Front Desk' | 'Housekeeping' | 'Reports' | 'Billing' | 'Backup';
 
 type Props = {
   user: { username: string; role: string };
+  propertyName?: string;
   view: PMSView;
   modules: PMSView[];
   onViewChange: (view: PMSView) => void;
@@ -13,61 +14,86 @@ type Props = {
   children: React.ReactNode;
 };
 
-const meta: Record<PMSView, { label: string; group: 'Daily work' | 'Management' }> = {
-  Dashboard: { label: 'Dashboard', group: 'Daily work' },
-  Rooms: { label: 'Rooms', group: 'Daily work' },
-  Guests: { label: 'Guests', group: 'Daily work' },
-  Reservations: { label: 'Reservations', group: 'Daily work' },
-  'Front Desk': { label: 'Front desk', group: 'Daily work' },
-  Housekeeping: { label: 'Housekeeping', group: 'Daily work' },
-  Reports: { label: 'Reports', group: 'Management' },
-  Billing: { label: 'Billing & folios', group: 'Management' },
-  Backup: { label: 'Backup & recovery', group: 'Management' },
+const meta: Record<PMSView, { label: string; group: 'Operations' | 'Management'; icon: string }> = {
+  Dashboard: { label: 'Overview', group: 'Operations', icon: '▦' },
+  'Front Desk': { label: 'Front desk', group: 'Operations', icon: '⇄' },
+  Reservations: { label: 'Reservations', group: 'Operations', icon: '▤' },
+  Rooms: { label: 'Rooms', group: 'Operations', icon: '▣' },
+  Guests: { label: 'Guests', group: 'Operations', icon: '♙' },
+  Housekeeping: { label: 'Housekeeping', group: 'Operations', icon: '✓' },
+  Billing: { label: 'Guest billing', group: 'Management', icon: '▧' },
+  Reports: { label: 'Reports', group: 'Management', icon: '▥' },
+  Backup: { label: 'Backup & recovery', group: 'Management', icon: '↥' },
 };
 
-const icon: Record<PMSView, string> = {
-  Dashboard: '⌂', Rooms: '▦', Guests: '♙', Reservations: '▤', 'Front Desk': '⇄',
-  Housekeeping: '✓', Reports: '▥', Billing: '₨', Backup: '↥',
-};
+export function Brand() {
+  return <div className="simple-brand">
+    <span className="simple-brand-mark" aria-hidden="true">H</span>
+    <span><strong>Highfly</strong><small>Hospitality</small></span>
+  </div>;
+}
 
-export default function PMSLayout({ user, view, modules, onViewChange, onLogout, error, children }: Props) {
-  const daily = modules.filter(v => meta[v].group === 'Daily work');
-  const management = modules.filter(v => meta[v].group === 'Management');
+export default function PMSLayout({ user, propertyName, view, modules, onViewChange, onLogout, error, children }: Props) {
+  const [menuOpen, setMenuOpen] = useState(false);
+  const menuButton = useRef<HTMLButtonElement>(null);
+  const content = useRef<HTMLElement>(null);
+  const previousView = useRef(view);
 
-  const renderNav = (items: PMSView[]) => items.map(item => (
-    <button key={item} type="button" className={`simple-nav-item ${view === item ? 'active' : ''}`} onClick={() => onViewChange(item)} aria-current={view === item ? 'page' : undefined}>
-      <span className="simple-nav-icon" aria-hidden="true">{icon[item]}</span><span>{meta[item].label}</span>
-      {view === item && <span className="simple-nav-current" aria-hidden="true">•</span>}
-    </button>
-  ));
+  useEffect(() => {
+    if (previousView.current !== view) {
+      previousView.current = view;
+      window.scrollTo(0, 0);
+      content.current?.focus({ preventScroll: true });
+    }
+  }, [view]);
+
+  function navigate(item: PMSView) {
+    setMenuOpen(false);
+    if (item === view) {
+      content.current?.focus();
+      return;
+    }
+    onViewChange(item);
+  }
 
   return <div className="simple-pms">
     <a className="ui-skip-link" href="#main-content">Skip to content</a>
-    <aside className="simple-sidebar">
-      <div className="simple-brand"><div className="simple-brand-mark" aria-hidden="true">H</div><div><strong>HIGHFLY</strong><small>Hospitality OS</small></div></div>
-      <div className="simple-property">
-        <small>WORKSPACE</small>
-        <strong>Property operations</strong>
-        <span>Manage your day, in one place</span>
+    <aside className="simple-sidebar" onKeyDown={event => {
+      if (event.key === 'Escape' && menuOpen) {
+        setMenuOpen(false);
+        menuButton.current?.focus();
+      }
+    }}>
+      <div className="simple-sidebar-header">
+        <Brand />
+        <button ref={menuButton} className="ui-menu-toggle" type="button" aria-expanded={menuOpen} aria-controls="hotel-navigation" onClick={() => setMenuOpen(open => !open)}>
+          {menuOpen ? 'Close menu' : 'Menu'}
+        </button>
       </div>
-      <nav aria-label="Hotel modules">
-        <div className="simple-nav-label">OPERATIONS</div>{renderNav(daily)}
-        {management.length > 0 && <><div className="simple-nav-label">MANAGEMENT</div>{renderNav(management)}</>}
+      {propertyName && <div className="simple-property"><small>Current property</small><strong>{propertyName}</strong></div>}
+      <nav id="hotel-navigation" className={menuOpen ? 'is-open' : undefined} aria-label="Hotel modules">
+        {(['Operations', 'Management'] as const).map(group => {
+          const items = modules.filter(item => meta[item].group === group);
+          return items.length > 0 && <div className="simple-nav-group" key={group}>
+            <div className="simple-nav-label">{group}</div>
+            {items.map(item => <button key={item} type="button" className="simple-nav-item" onClick={() => navigate(item)} aria-current={view === item ? 'page' : undefined}>
+              <span className="simple-nav-icon" aria-hidden="true">{meta[item].icon}</span>{meta[item].label}
+            </button>)}
+          </div>;
+        })}
       </nav>
-      <div className="simple-sidebar-bottom"><span className="simple-online-dot" /> Connected workspace</div>
     </aside>
     <div className="simple-main">
       <header className="simple-topbar">
-        <div className="ui-heading-block"><div className="simple-page-kicker">HOSPITALITY OPERATIONS</div><h1>{meta[view].label}</h1></div>
+        <h1>{meta[view].label}</h1>
         <div className="simple-account">
-          <div className="simple-avatar" aria-hidden="true">{user.username.slice(0,1).toUpperCase()}</div>
+          <span className="simple-avatar" aria-hidden="true">{user.username.slice(0, 1).toUpperCase()}</span>
           <div className="ui-account-copy"><strong>{user.username}</strong><small>{user.role.replace(/_/g, ' ')}</small></div>
-          <button className="ui-logout" type="button" onClick={onLogout}>Log out <span aria-hidden="true">↗</span></button>
+          <button className="ui-logout" type="button" onClick={onLogout}>Sign out</button>
         </div>
       </header>
-      {error && <div className="simple-error" role="alert"><span aria-hidden="true">!</span>{error}</div>}
-      <main className="simple-content" id="main-content" tabIndex={-1}>{children}</main>
-      <footer className="ui-footer"><span>HIGHFLY HOSPITALITY</span><span>Property operations workspace</span></footer>
+      {error && <div className="simple-error" role="alert">{error}</div>}
+      <main className="simple-content" id="main-content" tabIndex={-1} ref={content}>{children}</main>
     </div>
   </div>;
 }

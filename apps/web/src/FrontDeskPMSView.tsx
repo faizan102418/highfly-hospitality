@@ -42,6 +42,7 @@ export default function FrontDeskPMSView({ user, data, rooms, reservations, gues
   const [busy, setBusy] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [searchResults, setSearchResults] = useState<SearchResult[]>([]);
+  const [completedSearch, setCompletedSearch] = useState(false);
   const [walkInGuest, setWalkInGuest] = useState('');
   const [walkInGuestQuery, setWalkInGuestQuery] = useState('');
   const [walkInCheckout, setWalkInCheckout] = useState(addDays(today, 1));
@@ -49,7 +50,7 @@ export default function FrontDeskPMSView({ user, data, rooms, reservations, gues
   const [walkInDeposit, setWalkInDeposit] = useState('0');
   const [walkInNotes, setWalkInNotes] = useState('');
   const [walkInRooms, setWalkInRooms] = useState<WalkInRoom[]>([]);
-  const [showWalkIn, setShowWalkIn] = useState(true);
+  const [showWalkIn, setShowWalkIn] = useState(false);
 
   const roomById = useMemo(() => new Map(rooms.map(room => [room.id, room])), [rooms]);
   const typeById = useMemo(() => new Map(roomTypes.map(type => [type.id, type])), [roomTypes]);
@@ -79,8 +80,8 @@ export default function FrontDeskPMSView({ user, data, rooms, reservations, gues
     event?.preventDefault();
     const query = searchQuery.trim();
     if (!query) { setSearchResults([]); return; }
-    setBusy(true); setError('');
-    try { const result = await api<{ results: SearchResult[] }>(`/api/front-desk/search?q=${encodeURIComponent(query)}`); setSearchResults(result.results); }
+    setBusy(true); setError(''); setCompletedSearch(false); setSearchResults([]);
+    try { const result = await api<{ results: SearchResult[] }>(`/api/front-desk/search?q=${encodeURIComponent(query)}`); setSearchResults(result.results); setCompletedSearch(true); }
     catch (e) { setError(e instanceof Error ? e.message : 'Search failed'); }
     finally { setBusy(false); }
   }
@@ -172,16 +173,22 @@ export default function FrontDeskPMSView({ user, data, rooms, reservations, gues
   if (checkoutReservation) return <CheckoutView folioId={checkoutReservation.folio_id} guestName={checkoutReservation.guest_name} reservationId={checkoutReservation.id} onComplete={async () => { setCheckoutReservation(null); await onRefresh(); }} onClose={() => setCheckoutReservation(null)} api={api} />;
 
   return <section className="page">
-    <div className="page-heading"><div><p className="muted">Reception workstation</p><h2>Front Desk 2.0</h2>{effectiveSettings && <small className="muted">Property schedule: check-in {effectiveSettings.settings.check_in_time} · check-out {effectiveSettings.settings.check_out_time}. Actual check-in/out timestamps are recorded when the guest transition is performed.</small>}</div><span className="room-count">{data.in_house.length} in house</span></div>
-    {error && <p className="notice" style={{ borderColor: '#d28b8b' }}>{error}</p>}
-    {message && <p className="notice">{message}</p>}
+    <div className="page-heading">
+      <div><h2>Reception queue</h2>{effectiveSettings && <small className="muted">Check-in from {effectiveSettings.settings.check_in_time} · Check-out by {effectiveSettings.settings.check_out_time}</small>}</div>
+      {canOperate && <button type="button" className="primary-button" onClick={() => {
+        setShowWalkIn(true);
+        document.getElementById('walk-in-check-in')?.focus();
+      }}>Start walk-in check-in</button>}
+    </div>
+    {error && <p className="notice" role="alert">{error}</p>}
+    {message && <p className="notice" role="status">{message}</p>}
 
     <section className="panel frontdesk-search-panel" style={{ marginBottom: 16 }}>
-      <div className="panel-head"><div><p className="muted">Find a guest, reservation, room or folio</p><h2>Quick search</h2></div><span>{searchResults.length} result(s)</span></div>
+      <div className="panel-head"><div><p className="muted">Find a guest, reservation, room or folio</p><h2>Quick search</h2></div><span role="status">{completedSearch && (searchResults.length ? `${searchResults.length} results` : 'No matches found')}</span></div>
       <form className="search-bar" onSubmit={universalSearch}>
-        <input value={searchQuery} onChange={e => setSearchQuery(e.target.value)} placeholder="Search guest name, phone, reservation #, room or folio" aria-label="Universal front desk search" />
+        <input value={searchQuery} onChange={e => setSearchQuery(e.target.value)} disabled={busy} placeholder="Search guest name, phone, reservation #, room or folio" aria-label="Search the front desk" />
         <button className="secondary-button" disabled={busy || !searchQuery.trim()}>Search</button>
-        {searchResults.length > 0 && <button type="button" className="link-button" onClick={() => setSearchResults([])}>Clear</button>}
+        {completedSearch && <button type="button" className="link-button" onClick={() => { setSearchResults([]); setSearchQuery(''); setCompletedSearch(false); }}>Clear</button>}
       </form>
       {searchResults.length > 0 && <div className="reservation-list" style={{ marginTop: 10 }}>{searchResults.map(result => <article key={`${result.type}-${result.id}`}>
         <div><strong>{result.label}</strong><span>{result.secondary}</span></div>
@@ -189,8 +196,16 @@ export default function FrontDeskPMSView({ user, data, rooms, reservations, gues
       </article>)}</div>}
     </section>
 
-    {canOperate && <section className="panel walkin-panel" style={{ marginBottom: 16 }}>
-      <div className="panel-head"><div><p className="muted">Guest → Room → Rate → Occupant → Payment policy</p><h2>Walk-in check-in</h2></div><button className="secondary-button small-button" type="button" onClick={() => setShowWalkIn(value => !value)}>{showWalkIn ? 'Collapse' : 'Open'}</button></div>
+    <div className="desk-grid frontdesk-operational-grid">
+      <div className="panel frontdesk-queue-panel"><div className="panel-head"><div><p className="muted">Today</p><h2>Arrivals</h2><span>{data.arrivals.length}</span></div></div>{data.arrivals.length ? data.arrivals.map(r => card(r, 'arrival')) : <p className="muted">No arrivals today.</p>}</div>
+      <div className="panel frontdesk-queue-panel"><div className="panel-head"><div><p className="muted">Today</p><h2>Departures</h2><small className="muted">Due today</small></div><span>{data.departures.length}</span></div>{data.departures.length ? data.departures.map(r => card(r, 'departure')) : <p className="muted">No departures due today.</p>}</div>
+      <div className="panel frontdesk-queue-panel"><div className="panel-head"><div><p className="muted">Live</p><h2>In house</h2><small className="muted">Checked-in guests</small></div><span>{data.in_house.length}</span></div>{data.in_house.length ? data.in_house.map(r => card(r, 'in-house')) : <p className="muted">No checked-in guests.</p>}</div>
+    </div>
+
+    {selected && canOperate && <><StayLifecyclePanel reservationId={selected.id} rooms={rooms} api={api} onRefresh={onRefresh} /><PhaseACompletionPanel reservationId={selected.id} api={api} onRefresh={onRefresh} /></>}
+
+    {canOperate && <section id="walk-in-check-in" tabIndex={-1} className="panel walkin-panel" style={{ marginBottom: 16 }}>
+      <div className="panel-head"><div><p className="muted">Assign rooms and record payment details</p><h2>Walk-in check-in</h2></div><button className="secondary-button small-button" type="button" onClick={() => setShowWalkIn(value => !value)}>{showWalkIn ? 'Hide form' : 'Show form'}</button></div>
       {showWalkIn && <form onSubmit={createWalkIn}>
         <div className="two-col">
           <label>Guest
@@ -228,28 +243,13 @@ export default function FrontDeskPMSView({ user, data, rooms, reservations, gues
     {selected && <section className="panel selected-stay-summary frontdesk-selected-stay"><div className="selected-stay-top"><div><p className="muted">Selected guest</p><h2>{selected.guest_name}</h2><span>Reservation #{selected.id} · Stay details and operational actions</span></div><span className="status-pill status-pill-active">{selected.status.replace(/_/g, ' ')}</span></div><div className="selected-stay-grid"><div><span>Room</span><strong>{selectedRooms.map(room => room?.number).join(', ') || 'Unassigned'}</strong></div><div><span>Stay</span><strong>{selected.check_in} → {selected.check_out}</strong></div><div><span>Nights</span><strong>{nights(selected.check_in, selected.check_out)}</strong></div><div><span>Contact</span><strong>{selectedGuest?.phone || selectedGuest?.email || 'No contact recorded'}</strong></div></div><div className="selected-stay-actions">{canOperate && <button className="primary-button" type="button" onClick={() => setCheckoutReservation(selected)}>Checkout / folio</button>}<button className="secondary-button" type="button" onClick={() => setSelectedId(null)}>Close guest</button></div></section>}
 
     <section className="stats frontdesk-kpis">{[["Arrivals today", data.arrivals.length], ["Departures today", data.departures.length], ["In house", data.in_house.length], ["Reserved", reservations.filter(r => r.status === 'reserved').length], ["Occupied rooms", rooms.filter(r => r.status === 'occupied').length], ["Dirty rooms", rooms.filter(r => r.status === 'dirty').length]].map(([label, value]) => <article className="stat" key={String(label)}><span>{label}</span><strong>{value}</strong></article>)}</section>
-    <section className="frontdesk-priority-strip">
-      <div><span className="priority-dot arrivals" /><div><strong>Arrivals</strong><small>{data.arrivals.length ? 'Ready for check-in' : 'Nothing waiting'}</small></div><b>{data.arrivals.length}</b></div>
-      <div><span className="priority-dot departures" /><div><strong>Departures</strong><small>{data.departures.length ? 'Checkout queue' : 'Nothing due'}</small></div><b>{data.departures.length}</b></div>
-      <div><span className="priority-dot rooms" /><div><strong>Room readiness</strong><small>{rooms.filter(r => r.status === 'dirty').length ? 'Cleaning required' : 'No dirty rooms reported'}</small></div><b>{rooms.filter(r => r.status === 'dirty').length}</b></div>
-      <div><span className="priority-dot occupied" /><div><strong>In house</strong><small>Checked-in guests</small></div><b>{data.in_house.length}</b></div>
-    </section>
-
-    <div className="desk-grid frontdesk-operational-grid">
-      <div className="panel frontdesk-queue-panel"><div className="panel-head"><div><p className="muted">Today</p><h2>Arrivals</h2><span>{data.arrivals.length}</span></div></div>{data.arrivals.length ? data.arrivals.map(r => card(r, 'arrival')) : <p className="muted">No arrivals today.</p>}</div>
-      <div className="panel frontdesk-queue-panel"><div className="panel-head"><div><p className="muted">Today</p><h2>Departures</h2><small className="muted">Due today</small></div><span>{data.departures.length}</span></div>{data.departures.length ? data.departures.map(r => card(r, 'departure')) : <p className="muted">No departures due today.</p>}</div>
-      <div className="panel frontdesk-queue-panel"><div className="panel-head"><div><p className="muted">Live</p><h2>In house</h2><small className="muted">Checked-in guests</small></div><span>{data.in_house.length}</span></div>{data.in_house.length ? data.in_house.map(r => card(r, 'in-house')) : <p className="muted">No checked-in guests.</p>}</div>
-    </div>
-
-    {selected && canOperate && <><StayLifecyclePanel reservationId={selected.id} rooms={rooms} api={api} onRefresh={onRefresh} /><PhaseACompletionPanel reservationId={selected.id} api={api} onRefresh={onRefresh} /></>}
-
-    <section className="panel room-rack-panel" style={{ marginTop: 16, overflowX: 'auto' }}>
-      <div className="panel-head"><div><p className="muted">Click a booked cell to open its reservation/stay actions</p><h2>Room Rack / 14-Day Calendar</h2></div><div className="desk-actions"><button className="secondary-button small-button" onClick={() => setRackStart(addDays(rackStart, -7))}>← 7 days</button><input type="date" value={rackStart} onChange={e => setRackStart(e.target.value)} style={{ padding: '9px 10px', border: '1px solid #d8d4cb', borderRadius: 10 }} /><button className="secondary-button small-button" onClick={() => setRackStart(addDays(rackStart, 7))}>7 days →</button></div></div>
-      <div style={{ display: 'grid', gridTemplateColumns: '120px repeat(14,minmax(74px,1fr))', minWidth: 1180, gap: 4 }}>
+    <section className="panel room-rack-panel">
+      <div className="panel-head"><div><p className="muted">Select a booking to view stay details</p><h2>14-day room calendar</h2></div><div className="desk-actions"><button className="secondary-button small-button" onClick={() => setRackStart(addDays(rackStart, -7))}>← 7 days</button><input aria-label="Calendar start date" type="date" value={rackStart} onChange={e => setRackStart(e.target.value || today)} style={{ padding: '9px 10px', border: '1px solid #d8d4cb', borderRadius: 10 }} /><button className="secondary-button small-button" onClick={() => setRackStart(addDays(rackStart, 7))}>7 days →</button></div></div>
+      <div className="room-calendar-scroll" role="region" aria-label="Scrollable room calendar" tabIndex={0}><div className="room-calendar-grid">
         <div style={{ padding: 9, fontWeight: 700 }}>Room</div>
         {rackDays.map(day => <div key={day} style={{ padding: 8, background: '#f4f1ea', borderRadius: 8, textAlign: 'center', fontSize: 11 }}><strong>{day.slice(5)}</strong><br />{new Date(`${day}T00:00:00`).toLocaleDateString(undefined, { weekday: 'short' })}</div>)}
         {rooms.map(room => <React.Fragment key={room.id}><div style={{ padding: 9, background: '#f7f5f0', borderRadius: 8 }}><strong>{room.number}</strong><br /><small>{room.status.replace(/_/g, ' ')}</small></div>{rackDays.map(day => { const booking = reservations.find(r => active(r) && r.room_ids.includes(room.id) && day >= r.check_in && day < r.check_out); const current = day === today ? room.status : ''; return <button key={`${room.id}-${day}`} type="button" onClick={() => booking ? selectReservation(booking.id) : day === today && room.status === 'available' ? (setWalkInRooms(current => current.some(item => item.roomId === room.id) ? current : [...current, { roomId: room.id, occupantGuestId: walkInGuest, rate: String(typeById.get(room.room_type_id)?.base_rate ?? 0), discountPercent: '0', fixedDiscount: '0' }]), setShowWalkIn(true)) : undefined} style={{ minHeight: 56, border: '1px solid #dedbd2', borderRadius: 8, background: booking ? '#eef5ed' : '#fbfaf7', padding: 6, textAlign: 'left', cursor: booking || (day === today && room.status === 'available') ? 'pointer' : 'default' }}>{booking ? <><strong style={{ fontSize: 11 }}>#{booking.id}</strong><br /><span style={{ fontSize: 10 }}>{booking.guest_name.slice(0, 14)}</span></> : current ? <span style={{ fontSize: 10, textTransform: 'capitalize' }}>{current.replace(/_/g, ' ')}</span> : <span style={{ color: '#9aa09b', fontSize: 11 }}>{day === today && room.status === 'available' ? 'Walk-in' : 'Free'}</span>}</button>; })}</React.Fragment>)}
-      </div>
+      </div></div>
     </section>
   </section>;
 }

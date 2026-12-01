@@ -106,18 +106,18 @@ export default function HousekeepingView({ userRole, api, onRefresh }: Props) {
     return [...filtered].sort((a, b) => priorityWeight(a.priority) - priorityWeight(b.priority) || a.room_number.localeCompare(b.room_number, undefined, { numeric: true }));
   }, [board, filter]);
 
-  const queueLabel = filter === 'actionable' ? 'Actionable rooms' : `${label(filter)} rooms`;
+  const queueLabel = filter === 'actionable' ? 'Rooms needing attention' : `${label(filter)} rooms`;
 
   return <section className="page housekeeping-page">
     <div className="page-heading">
-      <div><p className="muted">Cleaning, readiness and room exceptions</p><h2>Housekeeping</h2></div>
+      <div><h2>Room readiness</h2></div>
       <div className="housekeeping-heading-actions"><span className="room-count">{board?.business_date ?? '—'}</span><button className="secondary-button" onClick={() => void load()} disabled={loading}>{loading ? 'Refreshing…' : 'Refresh board'}</button></div>
     </div>
-    {message && <p className="notice">{message}</p>}
+    {message && <p className="notice" role="status">{message}</p>}
 
     <section className="housekeeping-hero">
       <div><p className="housekeeping-eyebrow">Daily room operations</p><h3>Get rooms ready for the next guest</h3><span>Start with dirty and exception rooms, then work down the priority queue.</span></div>
-      <div className="housekeeping-hero-stats"><div><span>Actionable</span><strong>{(counts?.dirty ?? 0) + (counts?.out_of_order ?? 0)}</strong></div><div><span>Ready</span><strong>{counts?.available ?? '—'}</strong></div></div>
+      <div className="housekeeping-hero-stats"><div><span>Need attention</span><strong>{(counts?.dirty ?? 0) + (counts?.out_of_order ?? 0)}</strong></div><div><span>Ready</span><strong>{counts?.available ?? '—'}</strong></div></div>
     </section>
 
     <div className="stats housekeeping-stats">
@@ -127,13 +127,13 @@ export default function HousekeepingView({ userRole, api, onRefresh }: Props) {
         ['Reserved', counts?.reserved ?? '—', 'reserved', 'Upcoming'],
         ['Occupied', counts?.occupied ?? '—', 'occupied', 'In house'],
         ['Out of order', counts?.out_of_order ?? '—', 'out_of_order', 'Exception'],
-      ].map(([name, value, tone, helper]) => <button type="button" className={`stat housekeeping-stat housekeeping-stat-${tone} ${filter === tone ? 'selected' : ''}`} key={name} onClick={() => setFilter(filter === String(tone) ? 'actionable' : String(tone))}><span>{name}</span><strong>{value}</strong><small>{helper}</small></button>)}
+      ].map(([name, value, tone, helper]) => <button type="button" className={`stat housekeeping-stat housekeeping-stat-${tone} ${filter === tone ? 'selected' : ''}`} key={name} aria-pressed={filter === tone} onClick={() => setFilter(filter === String(tone) ? 'actionable' : String(tone))}><span>{name}</span><strong>{value}</strong><small>{helper}</small></button>)}
     </div>
 
     <div className="panel housekeeping-toolbar">
       <div><p className="muted">Room queue</p><h2>{queueLabel}</h2><span className="housekeeping-queue-caption">{rooms.length} room{rooms.length === 1 ? '' : 's'} · highest priority first</span></div>
       <select value={filter} onChange={e => setFilter(e.target.value)} aria-label="Housekeeping room filter">
-        <option value="actionable">Actionable</option><option value="all">All rooms</option><option value="dirty">Dirty</option><option value="available">Available</option><option value="reserved">Reserved</option><option value="occupied">Occupied</option><option value="out_of_order">Out of order</option>
+        <option value="actionable">Need attention</option><option value="all">All rooms</option><option value="dirty">Needs cleaning</option><option value="available">Available</option><option value="reserved">Reserved</option><option value="occupied">Occupied</option><option value="out_of_order">Out of order</option>
       </select>
     </div>
 

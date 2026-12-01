@@ -68,10 +68,10 @@ export default function BackupView({ api }: { api: BackupApi }) {
   }
 
   return <section className="page">
-    <div className="page-heading"><div><p className="muted">Local data protection</p><h2>Backup & Restore</h2></div><span className="room-count">Admin only</span></div>
-    {message && <p className="notice">{message}</p>}{error && <p className="error">{error}</p>}
+    <div className="page-heading"><div><h2>Database backups</h2></div><span className="room-count">Admin only</span></div>
+    {message && <p className="notice" role="status">{message}</p>}{error && <p className="error" role="alert">{error}</p>}
     <section className="backup-status-strip">
-      <div><span className="backup-status-dot" /> <strong>{backups.length ? 'Backup protection available' : 'No backup created yet'}</strong><small>{database || 'Database'} · {backups.length ? `${backups.length} backup record${backups.length === 1 ? '' : 's'} available` : 'Create the first safety copy before operational changes.'}</small></div>
+      <div><span className="backup-status-dot" /> <strong>{backups.length ? 'Backups available' : 'No backup created yet'}</strong><small>{database || 'Database'} · {backups.length ? `${backups.length} backup record${backups.length === 1 ? '' : 's'} available` : 'Create the first safety copy before operational changes.'}</small></div>
       {backups[0] && <div className="backup-last"><span>Latest backup</span><strong>{new Date(backups[0].created_at).toLocaleString()}</strong></div>}
     </section>
     <div className="backup-grid">
