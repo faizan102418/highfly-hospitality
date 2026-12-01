@@ -14,10 +14,20 @@ from sqlalchemy.engine import make_url
 from sqlalchemy.orm import Session
 
 from .auth import require_roles
+from .config import settings
 from .db import DATA_DIR, DATABASE_URL, IS_SQLITE, SessionLocal, engine, ensure_schema_compatibility
 from .models import AuditLog, User
 
-router = APIRouter(prefix="/api/backup", tags=["backup"])
+def require_dedicated_database_backup_ui() -> None:
+    if not settings.enable_dedicated_database_backup_ui:
+        raise HTTPException(status_code=403, detail="Database backup controls are disabled for this installation")
+
+
+router = APIRouter(
+    prefix="/api/backup",
+    tags=["backup"],
+    dependencies=[Depends(require_dedicated_database_backup_ui)],
+)
 BACKUP_DIR = DATA_DIR / "backups"
 DATABASE_PATH = DATA_DIR / "la_serene_hms.sqlite3"
 MAX_UPLOAD_BYTES = 100 * 1024 * 1024

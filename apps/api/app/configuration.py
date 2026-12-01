@@ -10,6 +10,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from .auth import get_current_user, require_roles
+from .config import settings
 from .configuration_schema import (
     ORGANIZATION_KEYS,
     ORG_TO_PROPERTY,
@@ -271,7 +272,10 @@ def get_effective_settings_for_current_property(
 ):
     """Return settings for the user's active primary property without trusting client-supplied tenant IDs."""
     property_ = resolve_authorized_property(db, user.id)
-    return _effective_settings_response(db, property_)
+    return {
+        **_effective_settings_response(db, property_),
+        "database_backups_enabled": settings.enable_dedicated_database_backup_ui,
+    }
 
 
 @router.get("/properties/{property_id}/settings")
