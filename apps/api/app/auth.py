@@ -29,7 +29,7 @@ def verify_password(password: str, hashed_password: str) -> bool:
 
 def create_access_token(user: User) -> str:
     expires = datetime.now(timezone.utc) + timedelta(minutes=TOKEN_EXPIRE_MINUTES)
-    return jwt.encode({"sub": str(user.id), "role": user.role_id, "exp": expires}, SECRET_KEY, algorithm=ALGORITHM)
+    return jwt.encode({"sub": str(user.id), "role": user.role_id, "ver": user.auth_version or 0, "exp": expires}, SECRET_KEY, algorithm=ALGORITHM)
 
 
 def get_current_user(
@@ -46,6 +46,8 @@ def get_current_user(
     user = db.get(User, user_id)
     if not user:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="User not found")
+    if user.disabled or payload.get("ver", 0) != (user.auth_version or 0):
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Session is no longer valid")
     return user
 
 

@@ -15,7 +15,7 @@ from sqlalchemy.orm import Session
 
 API_ROOT = Path(__file__).resolve().parents[1]
 PREVIOUS_REVISION = "0024_housekeeping_task_conflict"
-LATEST_REVISION = "0025_housekeeping_property_date"
+LATEST_REVISION = "0026_staff_closing_archive"
 
 APPLICATION_SCHEMA_OBJECTS_SQL = text("""
     WITH candidates(schema_name, object_type, object_name, classid, object_id) AS (

@@ -216,6 +216,7 @@ def create_reservation_workflow(payload: ReservationWorkflowCreate, db: Session 
     db.add(folio); db.flush()
     stays: list[Stay] = []
     discount_audit = []
+    business_date = get_current_business_date(db, property_id=property_.id, fallback_to_today=True)
     for item, discount, net, occupant_id in stay_values:
         stay = Stay(
             reservation_id=reservation.id, room_id=item.room_id, guest_id=occupant_id,
@@ -231,7 +232,7 @@ def create_reservation_workflow(payload: ReservationWorkflowCreate, db: Session 
         db.add(StayRateSegment(stay_id=stay.id, from_date=payload.check_in, to_date=payload.check_out, rate=money(item.agreed_rate), discount_percent=item.discount_percent, discount_amount=discount, source="reservation", notes=payload.notes))
         db.add(ReservationRoom(reservation_id=reservation.id, room_id=item.room_id))
         room = locked_rooms[item.room_id]
-        if room and payload.check_in <= date.today() < payload.check_out:
+        if room and payload.check_in <= business_date < payload.check_out and room.status == "available":
             room.status = "reserved"
 
     # Booking deposits are real cash receipts. They may not exceed the
@@ -268,7 +269,6 @@ def create_reservation_workflow(payload: ReservationWorkflowCreate, db: Session 
             method=payload.deposit_method,
             created_by=user.id,
         )
-        remaining_deposit = money(remaining_deposit - allocation)
         stay.deposit_received = money(stay.deposit_received + allocation)
     if payload.group_id:
         db.add(GroupReservation(group_id=payload.group_id, reservation_id=reservation.id, role="member"))

@@ -3,10 +3,12 @@ from __future__ import annotations
 from datetime import date, datetime, timedelta
 from decimal import Decimal, ROUND_HALF_UP
 from pathlib import Path
+from tempfile import TemporaryDirectory
+from xml.sax.saxutils import escape
 import json
 
 from fastapi import APIRouter, Depends, HTTPException
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, Response
 from openpyxl import Workbook
 from openpyxl.styles import Alignment, Font, PatternFill
 from pydantic import BaseModel
@@ -25,7 +27,7 @@ from .finance_controls import payment_reconciliation, revenue_report, trial_bala
 from .financial_authority import folio_ledger_summary, post_folio_charge_authoritative, stay_deposit_balance
 from .financial_configuration import effective_service_charge_rate
 from .folio_integrity import item_has_active_charge
-from .models import AuditLog, BusinessDateState, Expense, FinancialTransaction, Folio, FolioItem, LedgerEntry, Payment, Reservation, Room, User
+from .models import AuditLog, BusinessDateState, DailyClosingArchive, Expense, FinancialTransaction, Folio, FolioItem, LedgerEntry, Payment, Reservation, Room, User
 from .business_date import get_current_business_date, lock_current_business_date
 from .tenancy import resolve_authorized_property
 from .room_charge_accrual import accrue_room_charges_for_business_date, preview_room_charges_for_business_date
@@ -302,9 +304,10 @@ def prior_closing_cash(db: Session, business_date: date, *, property_id: int) ->
     state = db.scalar(select(BusinessDateState).where(BusinessDateState.property_id == property_id)); prior_date = state.last_closed_business_date if state else None
     if prior_date is None or prior_date >= business_date: return None
     path = PACK_ROOT / str(property_id) / prior_date.isoformat() / "daily-closing.json"
-    if not path.exists(): return None
+    archive = db.get(DailyClosingArchive, (property_id, prior_date, "daily-closing.json"))
     try:
-        payload = json.loads(path.read_text(encoding="utf-8")); report = payload.get("report", {})
+        payload = json.loads(archive.content if archive else path.read_bytes())
+        report = payload.get("report", {})
         projected = report.get("pre_close", {}).get("projected_close", {}).get("cash")
         if projected is not None: return money(projected)
         historical = report.get("historical_reconciliation", {}).get("closing_cash")
@@ -335,10 +338,6 @@ def build_pre_close_preview(db: Session, business_date: date, summary: dict, *, 
     return {"business_date": business_date, "opening": {"cash": money(opening_cash), "guest_receivables": money(opening_receivables), "outstanding": money(max(Decimal("0.00"), opening_receivables))}, "activity": {"room_revenue": money(summary["revenue"]["room"]), "payments_received": money(summary["payments"]["total"]), "cash_received": today_hotel_cash, "gross_cash_received": money(today_cash), "staff_service_charge": today_service_charge, "expenses": money(summary["expenses"]), "ledger_transactions": summary["finance"]["ledger_transactions"], "guest_receivables_delta": money(today_receivables)}, "pending_night_audit": {"room_charges_count": len(pending), "room_charges_total": pending_total, "anticipated_deposit_application": anticipated_deposit_application, "items": pending}, "projected_close": {"room_revenue": money(summary["revenue"]["room"] + pending_total), "cash": projected_cash, "guest_receivables": projected_receivables, "outstanding": projected_receivables, "gross_revenue": money(summary["revenue"]["gross"] + pending_total)}, "controls": {"trial_balance": "balanced" if summary["finance"]["trial_balance"]["balanced"] else "review", "revenue_difference": money(summary["finance"]["revenue_difference"]), "cash_difference": money(summary["finance"]["cash_difference"])} }
 
 
-def pack_dir(business_date: date, property_id: int) -> Path:
-    path = PACK_ROOT / str(property_id) / business_date.isoformat(); path.mkdir(parents=True, exist_ok=True); return path
-
-
 def build_json(pack: Path, summary: dict, notes: str | None, closed_by: str, closed_at: datetime) -> Path:
     path = pack / "daily-closing.json"; payload = {"report": serializable(summary), "closing": {"notes": notes, "closed_by": closed_by, "closed_at": closed_at.isoformat()}}; path.write_text(json.dumps(payload, indent=2), encoding="utf-8"); return path
 
@@ -366,14 +365,14 @@ def build_xlsx(pack: Path, summary: dict, notes: str | None, closed_by: str, clo
         ws.cell(row, 1, title); ws.cell(row, 1).font = Font(bold=True); ws.cell(row, 1).fill = PatternFill("solid", fgColor="EDE9E0"); row += 1
         for label, value in items: ws.cell(row, 1, label); ws.cell(row, 2, value); row += 1
         row += 1
-    ws.cell(row, 1, "Closing Notes"); ws.cell(row, 1).font = Font(bold=True); ws.cell(row, 2, notes or ""); ws.cell(row, 2).alignment = Alignment(wrap_text=True, vertical="top")
+    ws.cell(row, 1, "Closing Notes"); ws.cell(row, 1).font = Font(bold=True); ws.cell(row, 2, notes or "").data_type = "s"; ws.cell(row, 2).alignment = Alignment(wrap_text=True, vertical="top")
     ws.column_dimensions["A"].width = 42; ws.column_dimensions["B"].width = 30; wb.save(path); return path
 
 
 def build_pdf(pack: Path, summary: dict, notes: str | None, closed_by: str, closed_at: datetime) -> Path:
     path = pack / "daily-closing.pdf"; styles = getSampleStyleSheet(); styles.add(ParagraphStyle(name="Small", parent=styles["BodyText"], fontSize=8.5, leading=11))
     doc = SimpleDocTemplate(str(path), pagesize=A4, rightMargin=15 * mm, leftMargin=15 * mm, topMargin=14 * mm, bottomMargin=14 * mm)
-    story = [Paragraph("LA SERENE HOTEL", styles["Title"]), Paragraph("Daily Closing / Night Audit", styles["Heading2"]), Paragraph(f"Business Date: {summary['business_date'].isoformat()} &nbsp;&nbsp; Closed By: {closed_by} &nbsp;&nbsp; Closed At: {closed_at.isoformat()}", styles["Small"]), Spacer(1, 5 * mm)]
+    story = [Paragraph("LA SERENE HOTEL", styles["Title"]), Paragraph("Daily Closing / Night Audit", styles["Heading2"]), Paragraph(f"Business Date: {summary['business_date'].isoformat()} &nbsp;&nbsp; Closed By: {escape(closed_by)} &nbsp;&nbsp; Closed At: {closed_at.isoformat()}", styles["Small"]), Spacer(1, 5 * mm)]
     def section(title, rows): story.extend([Paragraph(title, styles["Heading3"]), Table(rows, colWidths=[95 * mm, 65 * mm], style=TableStyle([("BACKGROUND", (0,0), (-1,0), colors.HexColor("#EDE9E0")), ("FONTNAME", (0,0), (-1,0), "Helvetica-Bold"), ("GRID", (0,0), (-1,-1), 0.25, colors.HexColor("#D0CCC3")), ("ALIGN", (1,1), (1,-1), "RIGHT"), ("FONTSIZE", (0,0), (-1,-1), 8.5), ("BOTTOMPADDING", (0,0), (-1,-1), 4), ("TOPPADDING", (0,0), (-1,-1), 4)])), Spacer(1, 3 * mm)])
     pre = summary.get("pre_close") or {}; opening_cash = pre.get("opening", {}).get("cash", Decimal("0.00")); net_cash_movement = pre.get("activity", {}).get("cash_received", Decimal("0.00")); expected_closing_cash = pre.get("projected_close", {}).get("cash", Decimal("0.00"))
     section("Cash Position", [["Cash control", "Amount"], ["Opening cash / previous closing cash", f"{opening_cash:.2f}"], ["Today's net cash movement", f"{net_cash_movement:.2f}"], ["Expected closing cash in hand", f"{expected_closing_cash:.2f}"]])
@@ -387,18 +386,30 @@ def build_pdf(pack: Path, summary: dict, notes: str | None, closed_by: str, clos
     gd = summary["guest_deposits"]; section("Guest Deposits", [["Control", "Amount"], ["Received today", f"{gd['received_today']:.2f}"], ["Applied today", f"{gd['applied_today']:.2f}"], ["Remaining deposit liability", f"{gd['remaining_liability']:.2f}"]])
     section("Finance Control", [["Control", "Result"], ["Overall status", summary["finance"]["status"]], ["Ledger balanced", summary["finance"]["ledger_balanced"]], ["Cash difference", f"{summary['finance']['cash_difference']:.2f}"], ["Revenue difference", f"{summary['finance']['revenue_difference']:.2f}"], ["Ledger transactions", summary["finance"]["ledger_transactions"]]])
     section("Operating", [["Metric", "Amount"], ["Outstanding (end-of-day)", f"{summary['outstanding']:.2f}"], ["Expenses (today)", f"{summary['expenses']:.2f}"], ["Net operating (today)", f"{summary['net_operating']:.2f}"]])
-    story.extend([Paragraph("Closing Notes", styles["Heading3"]), Paragraph((notes or "No closing notes recorded.").replace("\n", "<br/>"), styles["BodyText"]), Spacer(1, 8 * mm), Table([["Prepared / Closed By", "Head Office Received / Verified"], [closed_by, ""], ["Signature: __________________________", "Signature: __________________________"]], colWidths=[80 * mm, 80 * mm], style=TableStyle([("GRID", (0,0), (-1,-1), 0.5, colors.HexColor("#D0CCC3")), ("FONTNAME", (0,0), (-1,0), "Helvetica-Bold"), ("TOPPADDING", (0,0), (-1,-1), 7), ("BOTTOMPADDING", (0,0), (-1,-1), 7)]))])
+    story.extend([Paragraph("Closing Notes", styles["Heading3"]), Paragraph(escape(notes or "No closing notes recorded.").replace("\n", "<br/>"), styles["BodyText"]), Spacer(1, 8 * mm), Table([["Prepared / Closed By", "Head Office Received / Verified"], [closed_by, ""], ["Signature: __________________________", "Signature: __________________________"]], colWidths=[80 * mm, 80 * mm], style=TableStyle([("GRID", (0,0), (-1,-1), 0.5, colors.HexColor("#D0CCC3")), ("FONTNAME", (0,0), (-1,0), "Helvetica-Bold"), ("TOPPADDING", (0,0), (-1,-1), 7), ("BOTTOMPADDING", (0,0), (-1,-1), 7)]))])
     doc.build(story); return path
 
 
-def create_pack(summary: dict, notes: str | None, closed_by: str, closed_at: datetime) -> dict[str, str]:
-    pack = pack_dir(summary["business_date"], summary["property_id"]); files = {"json": build_json(pack, summary, notes, closed_by, closed_at), "xlsx": build_xlsx(pack, summary, notes, closed_by, closed_at), "pdf": build_pdf(pack, summary, notes, closed_by, closed_at)}; return {kind: f.name for kind, f in files.items()}
+def create_pack(summary: dict, notes: str | None, closed_by: str, closed_at: datetime, *, db: Session) -> dict[str, str]:
+    with TemporaryDirectory(prefix="hms-closing-") as directory:
+        pack = Path(directory)
+        files = {
+            "json": build_json(pack, summary, notes, closed_by, closed_at),
+            "xlsx": build_xlsx(pack, summary, notes, closed_by, closed_at),
+            "pdf": build_pdf(pack, summary, notes, closed_by, closed_at),
+        }
+        for path in files.values():
+            db.add(DailyClosingArchive(
+                property_id=summary["property_id"], business_date=summary["business_date"],
+                filename=path.name, content=path.read_bytes(),
+            ))
+        return {kind: path.name for kind, path in files.items()}
 
 
 def get_pack_file(business_date: date, filename: str, property_id: int) -> Path:
     allowed = {"daily-closing.pdf", "daily-closing.xlsx", "daily-closing.json"}
     if filename not in allowed: raise HTTPException(status_code=400, detail="Invalid closing pack file")
-    path = pack_dir(business_date, property_id) / filename
+    path = PACK_ROOT / str(property_id) / business_date.isoformat() / filename
     if not path.exists(): raise HTTPException(status_code=404, detail="Closing pack has not been generated for this business date")
     return path
 
@@ -423,7 +434,7 @@ def close_day(payload: ClosingConfirm | None = None, db: Session = Depends(get_d
     finance = finance_snapshot(db, business_date, property_.id)
     if finance["status"] != "balanced":
         db.rollback(); raise HTTPException(status_code=409, detail=serializable({"message": "Financial reconciliation requires review before Night Audit can close", "business_date": business_date, "finance": finance}))
-    summary = build_summary(db, business_date, finance, property_id=property_.id); summary["night_audit"] = {"room_charges_accrued": accrued_room_charges}; summary["pre_close"] = build_pre_close_preview(db, business_date, summary, property_id=property_.id); closed_at = datetime.utcnow(); pack = create_pack(summary, payload.notes if payload else None, user.username, closed_at)
+    summary = build_summary(db, business_date, finance, property_id=property_.id); summary["night_audit"] = {"room_charges_accrued": accrued_room_charges}; summary["pre_close"] = build_pre_close_preview(db, business_date, summary, property_id=property_.id); closed_at = datetime.utcnow(); pack = create_pack(summary, payload.notes if payload else None, user.username, closed_at, db=db)
     state.last_closed_at = closed_at; state.last_closed_business_date = business_date; state.current_business_date = business_date + timedelta(days=1); state.opened_at = closed_at
     audit(db, property_.id, user.id, "daily_close", business_date, {"business_date": business_date, "summary": summary, "notes": payload.notes if payload else None, "pack": pack, "closed_by": user.username, "closed_at": closed_at, "next_business_date": state.current_business_date})
     db.commit(); db.refresh(state)
@@ -433,4 +444,11 @@ def close_day(payload: ClosingConfirm | None = None, db: Session = Depends(get_d
 @router.get("/pack/{business_date}/{filename}")
 def download_pack(business_date: date, filename: str, user: User = Depends(require_roles("admin", "reception")), db: Session = Depends(get_db)):
     property_ = resolve_authorized_property(db, user.id)
-    path = get_pack_file(business_date, filename, property_.id); media = {"daily-closing.pdf": "application/pdf", "daily-closing.xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "daily-closing.json": "application/json"}[filename]; return FileResponse(path, media_type=media, filename=filename)
+    media = {"daily-closing.pdf": "application/pdf", "daily-closing.xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "daily-closing.json": "application/json"}
+    if filename not in media:
+        raise HTTPException(status_code=400, detail="Invalid closing pack file")
+    archive = db.get(DailyClosingArchive, (property_.id, business_date, filename))
+    if archive:
+        return Response(archive.content, media_type=media[filename], headers={"Content-Disposition": f'attachment; filename="{filename}"'})
+    path = get_pack_file(business_date, filename, property_.id)
+    return FileResponse(path, media_type=media[filename], filename=filename)

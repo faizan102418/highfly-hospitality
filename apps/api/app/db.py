@@ -33,6 +33,14 @@ def ensure_schema_compatibility() -> None:
     inspector = inspect(engine)
     tables = set(inspector.get_table_names())
 
+    if "users" in tables:
+        columns = {column["name"] for column in inspector.get_columns("users")}
+        with engine.begin() as connection:
+            if "disabled" not in columns:
+                connection.execute(text("ALTER TABLE users ADD COLUMN disabled BOOLEAN NOT NULL DEFAULT 0"))
+            if "auth_version" not in columns:
+                connection.execute(text("ALTER TABLE users ADD COLUMN auth_version INTEGER NOT NULL DEFAULT 0"))
+
     if "business_date_state" in tables:
         business_date_columns = {
             column["name"] for column in inspector.get_columns("business_date_state")
