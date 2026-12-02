@@ -1,7 +1,7 @@
 from datetime import date, datetime
 from decimal import Decimal
 
-from sqlalchemy import Date, DateTime, ForeignKey, Numeric, String, Text, event
+from sqlalchemy import Boolean, Date, DateTime, ForeignKey, Integer, LargeBinary, Numeric, String, Text, event, false
 from sqlalchemy.orm import Mapped, mapped_column
 
 from .db import Base
@@ -24,6 +24,17 @@ class User(TimestampMixin, Base):
     username: Mapped[str] = mapped_column(String(80), unique=True, index=True)
     password_hash: Mapped[str] = mapped_column(String(255))
     role_id: Mapped[int] = mapped_column(ForeignKey("roles.id"))
+    disabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default=false())
+    auth_version: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
+
+
+class DailyClosingArchive(Base):
+    __tablename__ = "daily_closing_archives"
+    property_id: Mapped[int] = mapped_column(ForeignKey("properties.id"), primary_key=True)
+    business_date: Mapped[date] = mapped_column(Date, primary_key=True)
+    filename: Mapped[str] = mapped_column(String(60), primary_key=True)
+    content: Mapped[bytes] = mapped_column(LargeBinary, nullable=False)
+
 
 
 class RoomType(TimestampMixin, Base):

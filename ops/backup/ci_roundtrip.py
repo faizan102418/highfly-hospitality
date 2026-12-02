@@ -32,6 +32,7 @@ def main() -> None:
             cur.execute(f'CREATE DATABASE "{recovery_name}"')
 
     try:
+        closing_bytes = b'{"report": {"example": "synthetic closing"}}'
         # Seed representative tenant configuration into the disposable CI source
         # database before backup. The round-trip must preserve all three scopes.
         with psycopg.connect(source_url) as conn:
@@ -73,6 +74,11 @@ def main() -> None:
                     "VALUES (%s, %s, %s, TRUE, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)",
                     (property_id, "Backup Roundtrip Brand", "#123ABC"),
                 )
+                cur.execute(
+                    "INSERT INTO daily_closing_archives (property_id, business_date, filename, content) "
+                    "VALUES (%s, CURRENT_DATE, %s, %s)",
+                    (property_id, "daily-closing.json", closing_bytes),
+                )
             conn.commit()
 
         with tempfile.TemporaryDirectory() as tmp:
@@ -103,7 +109,12 @@ def main() -> None:
                     assert cur.fetchone() == ("Backup Roundtrip Brand", "#123ABC"), (
                         "property branding was not restored"
                     )
-            print({**result, "tenant_configuration_roundtrip": "verified"})
+                    cur.execute(
+                        "SELECT content FROM daily_closing_archives WHERE property_id = %s AND filename = %s",
+                        (property_id, "daily-closing.json"),
+                    )
+                    assert bytes(cur.fetchone()[0]) == closing_bytes, "Daily Closing export was not restored"
+            print({**result, "tenant_configuration_roundtrip": "verified", "closing_export_roundtrip": "verified"})
     finally:
         with psycopg.connect(admin_url, autocommit=True) as conn:
             with conn.cursor() as cur:

@@ -13,7 +13,7 @@
     "react": "latest",
     "react-dom": "latest",
     "typescript": "latest",
-    "vite": "latest"
+    "vite": "^8.4.1"
   },
   "devDependencies": {
     "@types/react": "latest",

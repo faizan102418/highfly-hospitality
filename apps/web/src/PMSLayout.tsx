@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import HighFlyLogo from './HighFlyLogo';
 import './ui-foundation.css';
 
-export type PMSView = 'Dashboard' | 'Rooms' | 'Guests' | 'Reservations' | 'Front Desk' | 'Housekeeping' | 'Reports' | 'Billing' | 'Backup';
+export type PMSView = 'Dashboard' | 'Rooms' | 'Guests' | 'Reservations' | 'Front Desk' | 'Housekeeping' | 'Reports' | 'Billing' | 'Backup' | 'Staff';
 
 type Props = {
   user: { username: string; role: string };
@@ -24,6 +24,7 @@ const meta: Record<PMSView, { label: string; group: 'Operations' | 'Management';
   Housekeeping: { label: 'Housekeeping', group: 'Operations', icon: '✓' },
   Billing: { label: 'Guest billing', group: 'Management', icon: '▧' },
   Reports: { label: 'Reports', group: 'Management', icon: '▥' },
+  Staff: { label: 'Staff accounts', group: 'Management', icon: '♙' },
   Backup: { label: 'Backup & recovery', group: 'Management', icon: '↥' },
 };
 

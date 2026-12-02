@@ -21,11 +21,12 @@ from .financial_models import InvoiceSequence
 from .purchasing import router as purchasing_router
 from .phase_a_workflows import router as phase_a_workflows_router
 from .pms_core_bootstrap import ensure_pms_core_schema
-from .reservation_workflows import router as reservation_workflows_router
+from .reservation_workflows import ReservationRoomSetup, ReservationWorkflowCreate, create_reservation_workflow, router as reservation_workflows_router
 from .restaurant_pos import router as restaurant_pos_router
 from .business_date import get_current_business_date
 from .sqlite_bootstrap import initialize_sqlite_database
 from .tenancy import resolve_authorized_property
+from .staff import router as staff_router
 from .schemas import (
     AvailabilityResponse, BootstrapAdminRequest, CheckInResponse, CheckOutResponse,
     DashboardResponse, FrontDeskResponse, GuestCreate, GuestResponse, HealthResponse,
@@ -38,6 +39,7 @@ app = FastAPI(title="La Serene HMS API", version="0.9.1")
 app.include_router(billing_router)
 app.include_router(configuration_router)
 app.include_router(backup_router)
+app.include_router(staff_router)
 app.include_router(expenses_router)
 app.include_router(reservation_workflows_router)
 app.include_router(phase_a_workflows_router)
@@ -204,7 +206,7 @@ def bootstrap_admin(
 @app.post("/api/auth/login", response_model=LoginResponse)
 def login(payload: LoginRequest, db: Session = Depends(get_db)):
     user = db.scalar(select(User).where(User.username == payload.username))
-    if not user or not verify_password(payload.password, user.password_hash):
+    if not user or user.disabled or not verify_password(payload.password, user.password_hash):
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid username or password")
     role = db.get(Role, user.role_id)
     if not role:
@@ -539,22 +541,18 @@ def front_desk(db: Session = Depends(get_db), user: User = Depends(get_current_u
 @app.post("/api/reservations", response_model=ReservationResponse, status_code=201)
 def create_reservation(payload: ReservationCreate, db: Session = Depends(get_db), user: User = Depends(require_roles("admin", "reception"))):
     property_ = resolve_authorized_property(db, user.id)
-    if payload.check_out <= payload.check_in: raise HTTPException(status_code=400, detail="Check-out must be after check-in")
-    if not db.scalar(select(Guest).where(Guest.id == payload.guest_id, Guest.property_id == property_.id)): raise HTTPException(status_code=400, detail="Guest does not exist")
-    if len(set(payload.room_ids)) != len(payload.room_ids): raise HTTPException(status_code=400, detail="Duplicate room IDs are not allowed")
-    rooms = [db.scalar(select(Room).where(Room.id == rid, Room.property_id == property_.id)) for rid in payload.room_ids]
-    if any(room is None for room in rooms): raise HTTPException(status_code=400, detail="One or more rooms do not exist")
-    if any(room.status in ("dirty", "out_of_order") for room in rooms): raise HTTPException(status_code=409, detail="One or more rooms are not operationally bookable")
-    conflicts = [room.number for room in rooms if reservation_overlaps(room.id, payload.check_in, payload.check_out, db)]
-    if conflicts: raise HTTPException(status_code=409, detail=f"Room(s) unavailable for selected dates: {', '.join(conflicts)}")
-    reservation = Reservation(property_id=property_.id, guest_id=payload.guest_id, check_in=payload.check_in, check_out=payload.check_out, notes=payload.notes)
-    db.add(reservation); db.flush()
-    for room in rooms:
-        db.add(ReservationRoom(reservation_id=reservation.id, room_id=room.id))
-        if payload.check_in == date.today(): room.status = "reserved"
-    folio = Folio(reservation_id=reservation.id); db.add(folio); db.flush()
-    write_audit(db, "create", "reservation", reservation.id, {"room_ids": payload.room_ids, "guest_id": payload.guest_id, "check_in": str(payload.check_in), "check_out": str(payload.check_out)}, user.id)
-    db.commit(); db.refresh(reservation); return reservation_response(db, reservation)
+    if not db.scalar(select(Guest.id).where(Guest.id == payload.guest_id, Guest.property_id == property_.id)):
+        raise HTTPException(status_code=400, detail="Guest does not exist")
+    room_ids = set(db.scalars(select(Room.id).where(Room.id.in_(payload.room_ids), Room.property_id == property_.id)))
+    if any(room_id not in room_ids for room_id in payload.room_ids):
+        raise HTTPException(status_code=400, detail="One or more rooms do not exist")
+    workflow = ReservationWorkflowCreate(
+        guest_id=payload.guest_id, check_in=payload.check_in, check_out=payload.check_out,
+        # Legacy callers post charges separately. Preserve their zero automatic rate.
+        rooms=[ReservationRoomSetup(room_id=room_id, agreed_rate=Decimal("0.00")) for room_id in payload.room_ids],
+        notes=payload.notes,
+    )
+    return ReservationResponse.model_validate(create_reservation_workflow(workflow, db, user))
 
 
 @app.post("/api/reservations/{reservation_id}/check-in", response_model=CheckInResponse)

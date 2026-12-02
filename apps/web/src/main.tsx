@@ -6,6 +6,7 @@ import BillingView from './BillingView';
 import HousekeepingView from './HousekeepingView';
 import ReportsView from './ReportsView';
 import BackupView from './BackupView';
+import StaffView from './StaffView';
 import PMSLayout, { Brand, type PMSView } from './PMSLayout';
 import './hospitality.css';
 import ReservationsPMSView from './ReservationsPMSView';
@@ -31,7 +32,7 @@ type View = PMSView;
 type ApiError = Error & { status?: number; authToken?: string | null };
 
 const TOKEN_KEY = 'la_serene_access_token';
-const modules: View[] = ['Dashboard', 'Front Desk', 'Reservations', 'Rooms', 'Guests', 'Housekeeping', 'Billing', 'Reports', 'Backup'];
+const modules: View[] = ['Dashboard', 'Front Desk', 'Reservations', 'Rooms', 'Guests', 'Housekeeping', 'Billing', 'Reports', 'Staff', 'Backup'];
 const statuses = ['available', 'reserved', 'occupied', 'dirty', 'out_of_order'] as const;
 
 function sortRooms(rooms: Room[]): Room[] {
@@ -417,7 +418,7 @@ function App() {
   const canViewRevenue = user?.role === 'admin' || user?.role === 'reception';
   const [propertyName, setPropertyName] = useState<string>();
   const [databaseBackupsEnabled, setDatabaseBackupsEnabled] = useState(false);
-  const visibleModules = user?.role === 'admin' ? modules.filter(module => module !== 'Backup' || databaseBackupsEnabled) : user?.role === 'reception' ? modules.filter(module => module !== 'Backup') : modules.filter(module => module !== 'Billing' && module !== 'Reports' && module !== 'Backup');
+  const visibleModules = user?.role === 'admin' ? modules.filter(module => module !== 'Backup' || databaseBackupsEnabled) : user?.role === 'reception' ? modules.filter(module => module !== 'Backup' && module !== 'Staff') : modules.filter(module => !['Billing', 'Reports', 'Staff', 'Backup'].includes(module));
 
   function isCurrentSession(token: string | null, generation: number) {
     return generation === refreshGeneration.current && localStorage.getItem(TOKEN_KEY) === token && user !== null;
@@ -650,6 +651,7 @@ function App() {
     {view === 'Housekeeping' && <HousekeepingView userRole={user.role} api={api} onRefresh={refresh} />}
     {view === 'Reports' && <ReportsView api={api} />}
     {view === 'Billing' && <BillingView userRole={user.role} summaries={billing} onRefresh={refresh} api={api} />}
+    {view === 'Staff' && user.role === 'admin' && <StaffView api={api} />}
     {view === 'Backup' && <BackupView api={api} />}
   </PMSLayout>;
 }

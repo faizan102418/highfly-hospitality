@@ -1,5 +1,4 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import Pagination from './Pagination';
 
 type Summary = { folio_id: number; reservation_id: number; guest_name: string; status: string; total: number; paid: number; balance: number };
 type Item = { id: number; description: string; category: string; quantity: number; unit_price: number; discount: number; line_total: number };
@@ -355,7 +354,14 @@ table{width:100%;border-collapse:collapse}th{padding:8px 7px;background:#F8FAFC;
           }) : <p className="muted">No folios match the current search and filters.</p>}
         </div>
 
-        <Pagination label="Guest bill pages" page={page} size={PAGE_SIZE} total={filteredSummaries.length} onChange={setPage} />
+        {filteredSummaries.length > PAGE_SIZE && <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, marginTop: 16, flexWrap: 'wrap' }}>
+          <span className="muted">Showing {(page - 1) * PAGE_SIZE + 1}–{Math.min(page * PAGE_SIZE, filteredSummaries.length)} of {filteredSummaries.length}</span>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+            <button className="secondary-button small-button" disabled={page === 1} onClick={() => setPage(current => Math.max(1, current - 1))}>Previous</button>
+            <span className="muted">Page {page} of {pageCount}</span>
+            <button className="secondary-button small-button" disabled={page === pageCount} onClick={() => setPage(current => Math.min(pageCount, current + 1))}>Next</button>
+          </div>
+        </div>}
       </div>
 
       <div className="side-stack">
