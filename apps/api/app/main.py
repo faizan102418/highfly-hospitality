@@ -5,7 +5,7 @@ import json
 import secrets
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, status
-from sqlalchemy import func, select
+from sqlalchemy import String, cast, func, or_, select
 from sqlalchemy.orm import Session
 
 from .auth import create_access_token, get_current_user, hash_password, require_roles, verify_password
@@ -76,8 +76,33 @@ def reservation_response(db: Session, reservation: Reservation) -> ReservationRe
     return ReservationResponse(id=reservation.id, guest_id=reservation.guest_id, check_in=reservation.check_in, check_out=reservation.check_out, status=reservation.status, room_ids=room_ids, folio_id=folio or 0)
 
 
-def reservation_list_item(db: Session, reservation: Reservation, guest_name: str) -> ReservationListResponse:
-    return ReservationListResponse(**reservation_response(db, reservation).model_dump(), guest_name=guest_name)
+def reservation_list_items(db: Session, rows, property_id: int) -> list[ReservationListResponse]:
+    rows = list(rows)
+    if not rows:
+        return []
+    ids = [reservation.id for reservation, _ in rows]
+    assigned_rooms: dict[int, list[int]] = {}
+    folios: dict[int, int] = {}
+    for offset in range(0, len(ids), 500):
+        batch = ids[offset:offset + 500]
+        for reservation_id, room_id in db.execute(
+            select(ReservationRoom.reservation_id, ReservationRoom.room_id)
+            .join(Room, Room.id == ReservationRoom.room_id)
+            .where(ReservationRoom.reservation_id.in_(batch), Room.property_id == property_id)
+            .order_by(ReservationRoom.room_id)
+        ):
+            assigned_rooms.setdefault(reservation_id, []).append(room_id)
+        folios.update(db.execute(
+            select(Folio.reservation_id, Folio.id).where(Folio.reservation_id.in_(batch))
+        ).all())
+    return [
+        ReservationListResponse(
+            id=reservation.id, guest_id=reservation.guest_id, guest_name=guest_name,
+            check_in=reservation.check_in, check_out=reservation.check_out, status=reservation.status,
+            room_ids=assigned_rooms.get(reservation.id, []), folio_id=folios.get(reservation.id, 0),
+        )
+        for reservation, guest_name in rows
+    ]
 
 
 @app.on_event("startup")
@@ -452,7 +477,53 @@ def list_reservations(status_filter: str | None = Query(default=None, alias="sta
     if from_date: stmt = stmt.where(Reservation.check_out > from_date)
     if to_date: stmt = stmt.where(Reservation.check_in < to_date)
     rows = db.execute(stmt.order_by(Reservation.check_in, Reservation.id)).all()
-    return [reservation_list_item(db, reservation, guest_name) for reservation, guest_name in rows]
+    return reservation_list_items(db, rows, property_.id)
+
+
+@app.get("/api/reservations/register")
+def reservation_register(
+    q: str | None = Query(default=None, max_length=160),
+    scope: str = Query(default="all", pattern="^(all|active|history|no_show)$"),
+    guest_id: int | None = Query(default=None, gt=0),
+    limit: int = Query(default=25, ge=1, le=50),
+    offset: int = Query(default=0, ge=0),
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    property_ = resolve_authorized_property(db, user.id)
+    matching = (
+        select(Reservation, Guest.full_name)
+        .join(Guest, Guest.id == Reservation.guest_id)
+        .where(Reservation.property_id == property_.id, Guest.property_id == property_.id)
+    )
+    if guest_id is not None:
+        matching = matching.where(Reservation.guest_id == guest_id)
+    statuses = {
+        "active": ("reserved", "checked_in"),
+        "history": ("checked_out", "cancelled", "no_show"),
+        "no_show": ("no_show",),
+    }
+    if scope in statuses:
+        matching = matching.where(Reservation.status.in_(statuses[scope]))
+    if q and q.strip():
+        term = q.strip().removeprefix("#")
+        room_match = (
+            select(ReservationRoom.reservation_id)
+            .join(Room, Room.id == ReservationRoom.room_id)
+            .where(Room.property_id == property_.id, Room.number.icontains(term, autoescape=True))
+        )
+        matching = matching.where(or_(
+            Guest.full_name.icontains(term, autoescape=True),
+            cast(Reservation.id, String).icontains(term, autoescape=True),
+            cast(Reservation.check_in, String).icontains(term, autoescape=True),
+            cast(Reservation.check_out, String).icontains(term, autoescape=True),
+            Reservation.id.in_(room_match),
+        ))
+    total = db.scalar(select(func.count()).select_from(matching.subquery())) or 0
+    rows = db.execute(
+        matching.order_by(Reservation.check_in.desc(), Reservation.id.desc()).offset(offset).limit(limit)
+    )
+    return {"items": reservation_list_items(db, rows, property_.id), "total": total}
 
 
 @app.get("/api/front-desk", response_model=FrontDeskResponse)
@@ -462,7 +533,7 @@ def front_desk(db: Session = Depends(get_db), user: User = Depends(get_current_u
     arrivals = db.execute(select(Reservation, Guest.full_name).join(Guest, Guest.id == Reservation.guest_id).where(Reservation.property_id == property_.id, Guest.property_id == property_.id, Reservation.check_in == today, Reservation.status == "reserved").order_by(Reservation.id)).all()
     departures = db.execute(select(Reservation, Guest.full_name).join(Guest, Guest.id == Reservation.guest_id).where(Reservation.property_id == property_.id, Guest.property_id == property_.id, Reservation.check_out == today, Reservation.status == "checked_in").order_by(Reservation.id)).all()
     in_house = db.execute(select(Reservation, Guest.full_name).join(Guest, Guest.id == Reservation.guest_id).where(Reservation.property_id == property_.id, Guest.property_id == property_.id, Reservation.status == "checked_in").order_by(Reservation.check_out, Reservation.id)).all()
-    return FrontDeskResponse(arrivals=[reservation_list_item(db, r, g) for r, g in arrivals], departures=[reservation_list_item(db, r, g) for r, g in departures], in_house=[reservation_list_item(db, r, g) for r, g in in_house])
+    return FrontDeskResponse(arrivals=reservation_list_items(db, arrivals, property_.id), departures=reservation_list_items(db, departures, property_.id), in_house=reservation_list_items(db, in_house, property_.id))
 
 
 @app.post("/api/reservations", response_model=ReservationResponse, status_code=201)
@@ -489,25 +560,57 @@ def create_reservation(payload: ReservationCreate, db: Session = Depends(get_db)
 @app.post("/api/reservations/{reservation_id}/check-in", response_model=CheckInResponse)
 def check_in_reservation(reservation_id: int, db: Session = Depends(get_db), user: User = Depends(require_roles("admin", "reception"))):
     property_ = resolve_authorized_property(db, user.id)
-    reservation = db.scalar(select(Reservation).where(Reservation.id == reservation_id, Reservation.property_id == property_.id))
-    if not reservation: raise HTTPException(status_code=404, detail="Reservation not found")
-    if reservation.status != "reserved": raise HTTPException(status_code=409, detail="Reservation is not awaiting check-in")
-    if reservation.check_in > date.today(): raise HTTPException(status_code=409, detail="Reservation check-in date is in the future")
+    reservation = db.scalar(
+        select(Reservation).where(Reservation.id == reservation_id, Reservation.property_id == property_.id)
+        .with_for_update()
+    )
+    if not reservation:
+        raise HTTPException(status_code=404, detail="Reservation not found")
+    if reservation.status != "reserved":
+        raise HTTPException(status_code=409, detail="Reservation is not awaiting check-in")
+    business_date = get_current_business_date(db, property_id=property_.id, fallback_to_today=True)
+    if not reservation.check_in <= business_date < reservation.check_out:
+        raise HTTPException(status_code=409, detail="The stay dates do not include the current business date")
     room_ids = db.scalars(select(ReservationRoom.room_id).where(ReservationRoom.reservation_id == reservation.id)).all()
-    rooms = [db.scalar(select(Room).where(Room.id == rid, Room.property_id == property_.id)) for rid in room_ids]
-    if not rooms or any(room is None for room in rooms): raise HTTPException(status_code=409, detail="Reservation has an invalid room assignment")
-    blocked = [room.number for room in rooms if room.status in ("dirty", "out_of_order", "occupied")]
-    if blocked: raise HTTPException(status_code=409, detail=f"Assigned room(s) cannot be checked in: {', '.join(blocked)}")
-    reservation.status = "checked_in"
+    rooms = db.scalars(
+        select(Room).where(Room.id.in_(room_ids), Room.property_id == property_.id)
+        .order_by(Room.id).with_for_update()
+    ).all()
+    if not rooms or len(rooms) != len(room_ids):
+        raise HTTPException(status_code=409, detail="Reservation has an invalid room assignment")
+    blocked = [room.number for room in rooms if room.status not in ("reserved", "available")]
+    if blocked:
+        raise HTTPException(status_code=409, detail=f"Assigned room(s) cannot be checked in: {', '.join(blocked)}")
+    from .models import StayOccupant
     from .pms_core import Stay
-    existing_stays = db.scalars(select(Stay).where(Stay.reservation_id == reservation.id)).all()
+
+    existing_stays = db.scalars(
+        select(Stay).where(Stay.reservation_id == reservation.id).order_by(Stay.id).with_for_update()
+    ).all()
+    if existing_stays and (
+        len(existing_stays) != len(rooms) or {stay.room_id for stay in existing_stays} != set(room_ids)
+        or any(stay.status != "reserved" for stay in existing_stays)
+    ):
+        raise HTTPException(status_code=409, detail="Reservation room stays do not match its room assignments")
+    guest_ids = {reservation.guest_id, *(stay.guest_id for stay in existing_stays if stay.guest_id is not None)}
+    if existing_stays:
+        guest_ids.update(db.scalars(select(StayOccupant.guest_id).where(
+            StayOccupant.stay_id.in_([stay.id for stay in existing_stays])
+        )))
+    valid_guests = db.scalar(select(func.count(Guest.id)).where(Guest.id.in_(guest_ids), Guest.property_id == property_.id))
+    if valid_guests != len(guest_ids):
+        raise HTTPException(status_code=409, detail="Reservation has an invalid guest assignment")
+
+    checked_in_at = datetime.utcnow()
+    reservation.status = "checked_in"
+    reservation.checked_in_at = checked_in_at
     if not existing_stays:
         for room in rooms:
-            db.add(Stay(reservation_id=reservation.id, room_id=room.id, guest_id=reservation.guest_id, status="checked_in", check_in=reservation.check_in, check_out=reservation.check_out, actual_check_in=__import__("datetime").datetime.utcnow(), agreed_rate=Decimal("0.00")))
+            db.add(Stay(reservation_id=reservation.id, room_id=room.id, guest_id=reservation.guest_id, status="checked_in", check_in=reservation.check_in, check_out=reservation.check_out, actual_check_in=checked_in_at, agreed_rate=Decimal("0.00")))
     else:
         for stay in existing_stays:
             stay.status = "checked_in"
-            stay.actual_check_in = stay.actual_check_in or __import__("datetime").datetime.utcnow()
+            stay.actual_check_in = stay.actual_check_in or checked_in_at
     for room in rooms: room.status = "occupied"
     write_audit(db, "check_in", "reservation", reservation.id, {"room_ids": room_ids}, user.id)
     for room in rooms: write_audit(db, "check_in", "room", room.id, {"reservation_id": reservation.id}, user.id)

@@ -10,6 +10,8 @@ import PMSLayout, { Brand, type PMSView } from './PMSLayout';
 import './hospitality.css';
 import ReservationsPMSView from './ReservationsPMSView';
 import FrontDeskPMSView from './FrontDeskPMSView';
+import GuestReservationHistory from './GuestReservationHistory';
+import Pagination from './Pagination';
 import DashboardRevenueChart, { type RevenueDay } from './DashboardRevenueChart';
 
 type User = { id: number; username: string; role: string };
@@ -87,7 +89,7 @@ function formatDashboardDate(value: string) {
   return new Intl.DateTimeFormat('en-GB', { day: '2-digit', month: 'short', timeZone: 'UTC' }).format(new Date(Date.UTC(year, month - 1, day)));
 }
 
-function DashboardView({ dashboard, management, finance, history, trendFailed, canViewRevenue, rooms, roomTypes, selectedDate, historicalPack, reservations, frontDesk }:  { dashboard: Dashboard | null; management: ManagementReport | null; finance: DashboardFinance | null; history: RevenueDay[]; trendFailed: boolean; canViewRevenue: boolean; rooms: Room[]; roomTypes: RoomType[]; selectedDate: string | null; historicalPack: DashboardClosingPack | null; reservations: Reservation[]; frontDesk: FrontDeskData }) {
+function DashboardView({ dashboard, management, finance, history, trendFailed, canViewRevenue, rooms, roomTypes, selectedDate, historicalPack, frontDesk }:  { dashboard: Dashboard | null; management: ManagementReport | null; finance: DashboardFinance | null; history: RevenueDay[]; trendFailed: boolean; canViewRevenue: boolean; rooms: Room[]; roomTypes: RoomType[]; selectedDate: string | null; historicalPack: DashboardClosingPack | null; frontDesk: FrontDeskData }) {
   const historical = Boolean(selectedDate && dashboard && selectedDate !== dashboard.business_date);
   const report = historicalPack?.report;
   const typeById = useMemo(() => new Map(roomTypes.map(t => [t.id, t])), [roomTypes]);
@@ -112,7 +114,6 @@ function DashboardView({ dashboard, management, finance, history, trendFailed, c
   const occupied = historical ? Number(report?.occupancy?.occupied_rooms || 0) : Number(management?.occupancy.occupied_room_nights ?? dashboard?.occupied_rooms ?? 0);
   const totalRooms = historical ? Number(report?.occupancy?.total_rooms || 0) : Number(management?.rooms.total ?? dashboard?.total_rooms ?? rooms.length);
   const occupancy = totalRooms ? (occupied / totalRooms) * 100 : 0;
-  const currentReservations = reservations.filter(r => r.status !== 'cancelled');
   const arrivals = historical ? [] : frontDesk.arrivals;
   const departures = historical ? [] : frontDesk.departures;
   const inHouse = historical ? [] : frontDesk.in_house;
@@ -162,7 +163,7 @@ function DashboardView({ dashboard, management, finance, history, trendFailed, c
           : <p className="muted">{roomStatusFilter ? 'No rooms currently have this status.' : 'No rooms have been added yet.'}</p>}
       </section>
 
-      <section className="panel"><div className="panel-head"><div><p className="muted">Front desk</p><h2>Today's arrivals</h2></div><span>{arrivals.length}</span></div>{arrivals.length ? <div className="dashboard-list">{arrivals.map(r => <div key={r.id}><div><strong>{reservationGuest(r)}</strong><span>Room {reservationRooms(r)}</span><small className={r.status === 'checked_in' ? 'dashboard-arrival-status checked-in' : 'dashboard-arrival-status'}>{r.status === 'checked_in' ? 'Checked in' : 'Expected arrival'}</small></div><b>{r.check_in}</b></div>)}</div> : <p className="muted">No arrivals recorded for this business date.</p>}<div className="dashboard-mini-stats"><span>Departures <strong>{departures.length}</strong></span><span>In house <strong>{inHouse.length}</strong></span><span>Reservations <strong>{currentReservations.length}</strong></span></div></section>
+      <section className="panel"><div className="panel-head"><div><p className="muted">Front desk</p><h2>Today's arrivals</h2></div><span>{arrivals.length}</span></div>{arrivals.length ? <div className="dashboard-list">{arrivals.map(r => <div key={r.id}><div><strong>{reservationGuest(r)}</strong><span>Room {reservationRooms(r)}</span><small className={r.status === 'checked_in' ? 'dashboard-arrival-status checked-in' : 'dashboard-arrival-status'}>{r.status === 'checked_in' ? 'Checked in' : 'Expected arrival'}</small></div><b>{r.check_in}</b></div>)}</div> : <p className="muted">No arrivals recorded for this business date.</p>}<div className="dashboard-mini-stats"><span>Departures <strong>{departures.length}</strong></span><span>In house <strong>{inHouse.length}</strong></span></div></section>
 
       <section className="panel"><div className="panel-head"><div><p className="muted">Cashier</p><h2>Payment mix</h2></div><span>Posted</span></div><div className="dashboard-pie-layout"><div className="dashboard-pie" style={{ background: `conic-gradient(${paymentGradient})` }} role="img" aria-label="Share of positive net payments by method. See the adjoining legend for amounts." /><div className="dashboard-pie-list">{paymentRows.length ? paymentRows.map((row, index) => <div key={row.method}><span><i className={`legend-dot chart-${Math.min(index, 5) + 1}`} />{row.method.replace(/_/g, ' ')}</span><strong>PKR {Number(row.amount).toLocaleString('en-PK')}</strong></div>) : <p className="muted">No posted payment activity for this business date.</p>}</div></div><div className="cashier-summary-grid dashboard-cashier-summary-grid"><div><span>Received</span><strong>PKR {finance ? Number(finance.payments_received).toLocaleString('en-PK') : '—'}</strong></div><div><span>Refunded</span><strong>PKR {finance ? Number(finance.payments_refunded).toLocaleString('en-PK') : '—'}</strong></div><div><span>Net posted</span><strong>PKR {finance ? Number(finance.payments_net).toLocaleString('en-PK') : '—'}</strong></div><div><span>Outstanding</span><strong>PKR {management ? Number(management.receivables.outstanding).toLocaleString('en-PK') : '—'}</strong></div></div></section>
     </section>}
@@ -176,7 +177,10 @@ function DashboardView({ dashboard, management, finance, history, trendFailed, c
     {historical && <section className="dashboard-two-grid"><section className="panel"><div className="panel-head"><div><p className="muted">Archived financial controls</p><h2>Closing summary</h2></div><span>Closed</span></div><div className="dashboard-control-grid"><div><span>Total revenue</span><strong>PKR {Number(report?.revenue?.gross || 0).toLocaleString('en-PK')}</strong></div><div><span>Payments</span><strong>PKR {Number(report?.payments?.total || 0).toLocaleString('en-PK')}</strong></div><div><span>Outstanding</span><strong>PKR {Number(report?.outstanding || 0).toLocaleString('en-PK')}</strong></div><div><span>Ledger</span><strong>{report?.finance?.reconciliation_status || 'Archived'}</strong></div></div></section><section className="panel"><div className="panel-head"><div><p className="muted">Archived inventory</p><h2>Occupancy snapshot</h2></div><span>{formatDashboardDate(selectedDate!)}</span></div><div className="historical-room-summary"><strong>{occupied} / {totalRooms}</strong><span>occupied rooms · {occupancy.toFixed(1)}% occupancy</span></div><p className="dashboard-source">Historical mode uses the archived closing record. Live room-level status is not shown.</p></section></section>}
   </>;
 }
-function GuestsView({ user, guests, setGuests, reservations, onRefresh }: { user: User; guests: Guest[]; setGuests: React.Dispatch<React.SetStateAction<Guest[]>>; reservations: Reservation[]; onRefresh: () => Promise<void> }) {
+function GuestsView({ user, rooms, businessDate, onRefresh }: { user: User; rooms: Room[]; businessDate?: string; onRefresh: () => Promise<void> }) {
+  const [guests, setGuests] = useState<Guest[]>([]);
+  const directoryRequest = useRef<AbortController | null>(null);
+  const roomNames = useMemo(() => new Map(rooms.map(room => [room.id, room.number])), [rooms]);
   const emptyForm = { full_name: '', phone: '', email: '', address: '', id_document: '' };
   const [query, setQuery] = useState('');
   const [form, setForm] = useState(emptyForm);
@@ -192,27 +196,33 @@ function GuestsView({ user, guests, setGuests, reservations, onRefresh }: { user
   const canManage = user.role === 'admin' || user.role === 'reception';
 
   async function loadDirectory(nextPage = page, nextQuery = query) {
+    directoryRequest.current?.abort();
+    const request = new AbortController();
+    directoryRequest.current = request;
     setLoading(true);
     try {
       const offset = (nextPage - 1) * pageSize;
       const params = new URLSearchParams({ limit: String(pageSize), offset: String(offset) });
       if (nextQuery.trim()) params.set('q', nextQuery.trim());
-      const result = await api<GuestDirectory>(`/api/guests/directory?${params.toString()}`);
+      const result = await api<GuestDirectory>(`/api/guests/directory?${params.toString()}`, { signal: request.signal });
+      if (request.signal.aborted) return;
       setGuests(result.items);
       setTotal(result.total);
       setPage(nextPage);
     } catch (err) {
-      setMessage(err instanceof Error ? err.message : 'Unable to load guests');
+      if (!request.signal.aborted) setMessage(err instanceof Error ? err.message : 'Unable to load guests');
     } finally {
-      setLoading(false);
+      if (!request.signal.aborted) setLoading(false);
     }
   }
 
   useEffect(() => {
-    void loadDirectory(1, '');
+    return () => directoryRequest.current?.abort();
   }, []);
 
   useEffect(() => {
+    directoryRequest.current?.abort();
+    setLoading(true);
     const timer = window.setTimeout(() => {
       void loadDirectory(1, query);
     }, 250);
@@ -257,6 +267,7 @@ function GuestsView({ user, guests, setGuests, reservations, onRefresh }: { user
   }
 
   function startEdit(guest: Guest) {
+    document.getElementById('guest-form')?.focus();
     setEditingId(guest.id);
     setForm({ full_name: guest.full_name, phone: guest.phone || '', email: guest.email || '', address: guest.address || '', id_document: guest.id_document || '' });
     setDuplicateMatches([]);
@@ -295,15 +306,8 @@ function GuestsView({ user, guests, setGuests, reservations, onRefresh }: { user
     }
   }
 
-  const editingGuest = editingId === null ? null : guests.find(g => g.id === editingId) || null;
+  const editingGuest = editingId !== null;
   const selectedGuest = selectedGuestId === null ? null : guests.find(g => g.id === selectedGuestId) || null;
-  const selectedGuestReservations = selectedGuest ? reservations.filter(r => r.guest_id === selectedGuest.id).sort((a, b) => b.check_in.localeCompare(a.check_in)) : [];
-  const selectedGuestActiveStays = selectedGuestReservations.filter(r => r.status === 'reserved' || r.status === 'checked_in');
-
-  const totalPages = Math.max(1, Math.ceil(total / pageSize));
-  const firstRecord = total ? (page - 1) * pageSize + 1 : 0;
-  const lastRecord = total ? Math.min(page * pageSize, total) : 0;
-
   return <section className="page">
     <div className="page-heading">
       <div><h2>Guest directory</h2></div>
@@ -322,7 +326,7 @@ function GuestsView({ user, guests, setGuests, reservations, onRefresh }: { user
       </div>
 
       <form className="search-bar guest-search" onSubmit={event => { event.preventDefault(); void loadDirectory(1, query); }}>
-        <input aria-label="Search guests" placeholder="Search name, phone, email, address or ID document…" value={query} onChange={e => setQuery(e.target.value)} />
+        <input aria-label="Search guests" maxLength={160} placeholder="Search name, phone, email, address or ID document…" value={query} onChange={e => setQuery(e.target.value)} />
         {query && <button className="secondary-button" type="button" onClick={() => setQuery('')}>Clear</button>}
       </form>
 
@@ -331,7 +335,11 @@ function GuestsView({ user, guests, setGuests, reservations, onRefresh }: { user
           <thead><tr><th>Guest</th><th>Phone</th><th>Email</th><th>Location</th><th>ID document</th><th></th></tr></thead>
           <tbody>
             {guests.length ? guests.map(g => <tr key={g.id} className={selectedGuestId === g.id ? 'guest-row-selected' : ''} onClick={() => setSelectedGuestId(g.id)}>
-              <td><button type="button" className="guest-name-button" onClick={() => setSelectedGuestId(g.id)}><strong>{g.full_name}</strong><small>Guest #{g.id}</small></button></td>
+              <td><button type="button" className="guest-name-button" onClick={event => {
+                event.stopPropagation();
+                setSelectedGuestId(g.id);
+                requestAnimationFrame(() => document.getElementById('guest-profile')?.focus());
+              }}><strong>{g.full_name}</strong><small>Guest #{g.id}</small></button></td>
               <td>{g.phone || '—'}</td>
               <td>{g.email || '—'}</td>
               <td>{g.address || '—'}</td>
@@ -342,25 +350,16 @@ function GuestsView({ user, guests, setGuests, reservations, onRefresh }: { user
         </table>
       </div>
 
-      <div className="guest-pagination">
-        <span>Showing {firstRecord.toLocaleString()}–{lastRecord.toLocaleString()} of {total.toLocaleString()}</span>
-        <div>
-          <button className="secondary-button" type="button" disabled={page <= 1 || loading} onClick={() => void loadDirectory(page - 1, query)}>Previous</button>
-          <span>Page {page} of {totalPages}</span>
-          <button className="secondary-button" type="button" disabled={page >= totalPages || loading} onClick={() => void loadDirectory(page + 1, query)}>Next</button>
-        </div>
-      </div>
+      <Pagination label="Guest directory pages" page={page} size={pageSize} total={total} onChange={next => void loadDirectory(next, query)} busy={loading} />
     </div>
 
-    {selectedGuest && <section className="panel guest-profile-panel">
+    {selectedGuest && <section id="guest-profile" tabIndex={-1} className="panel guest-profile-panel">
       <div className="panel-head"><div><p className="muted">Guest record</p><h2>{selectedGuest.full_name}</h2></div><div className="guest-profile-actions">{canManage && <button className="secondary-button small-button" type="button" onClick={() => startEdit(selectedGuest)}>Edit profile</button>}<button className="link-button" type="button" onClick={() => setSelectedGuestId(null)}>Close</button></div></div>
       <div className="guest-profile-grid">
         <div><span>Phone</span><strong>{selectedGuest.phone || '—'}</strong></div><div><span>Email</span><strong>{selectedGuest.email || '—'}</strong></div><div><span>Address</span><strong>{selectedGuest.address || '—'}</strong></div><div><span>ID document</span><strong>{selectedGuest.id_document ? `${'•'.repeat(Math.max(0, selectedGuest.id_document.length - 4))}${selectedGuest.id_document.slice(-4)}` : '—'}</strong></div>
       </div>
-      <div className="guest-history-summary"><div><span>Active reservations</span><strong>{selectedGuestActiveStays.length}</strong></div><div><span>Total reservations</span><strong>{selectedGuestReservations.length}</strong></div></div>
-      <div className="guest-history-list"><div className="panel-head"><div><p className="muted">Stay history</p><h3>Reservations & stays</h3></div><span>{selectedGuestReservations.length} record{selectedGuestReservations.length === 1 ? '' : 's'}</span></div>
-        {selectedGuestReservations.length ? selectedGuestReservations.slice(0, 8).map(r => <div className="guest-history-row" key={r.id}><div><strong>Reservation #{r.id}</strong><span>{r.check_in} → {r.check_out} · {r.room_ids.length} room{r.room_ids.length === 1 ? '' : 's'}</span></div><b className={`guest-history-status status-${r.status}`}>{r.status.replace(/_/g, ' ')}</b></div>) : <p className="muted">No reservation history is available in the current operational dataset.</p>}
-      </div>
+      <GuestReservationHistory key={selectedGuest.id} guestId={selectedGuest.id} businessDate={businessDate} canCheckIn={canManage}
+        roomNames={roomNames} api={api} onRefresh={onRefresh} />
     </section>}
 
     {canManage && <form id="guest-form" tabIndex={-1} className="panel form-panel guest-form-panel" onSubmit={editingGuest ? update : create}>
@@ -445,7 +444,7 @@ function App() {
         api<Dashboard>('/api/dashboard'),
         api<Room[]>('/api/rooms'),
         api<FrontDeskData>('/api/front-desk'),
-        background ? null : Promise.all([api<RoomType[]>('/api/room-types'), api<Guest[]>('/api/guests'), api<Reservation[]>('/api/reservations')]),
+        background ? null : Promise.all([api<RoomType[]>('/api/room-types'), api<Guest[]>('/api/guests'), view === 'Front Desk' ? api<Reservation[]>('/api/reservations') : null]),
       ]);
 
       if (!isCurrentSession(refreshToken, generation)) return;
@@ -453,7 +452,8 @@ function App() {
       setDashboard(d); setRooms(sortRooms(r)); setFrontDesk(fd);
       if (inventory) {
         const [rt, g, rs] = inventory;
-        setRoomTypes(rt); setGuests(g); setReservations(rs);
+        setRoomTypes(rt); setGuests(g);
+        if (rs) setReservations(rs);
       }
 
       if (canViewRevenue) {
@@ -530,6 +530,12 @@ function App() {
       .catch(() => { /* Property context is optional on older installations. */ });
     return () => controller.abort();
   }, [user]);
+
+  useEffect(() => {
+    if (user && view === 'Front Desk') {
+      refresh().catch(err => setError(err instanceof Error ? err.message : 'Unable to load front-desk data'));
+    }
+  }, [user, view]);
 
   useEffect(() => {
     if (!user || view !== 'Dashboard') return;
@@ -635,12 +641,12 @@ function App() {
           <button type="button" onClick={() => setView('Rooms')}><span>Rooms available</span><strong>{dashboard.available_rooms}</strong><small>Room inventory <span aria-hidden="true">→</span></small></button>
         </div>
       </section>}
-      {dashboard && <DashboardView dashboard={dashboard} management={management} finance={dashboardFinance} history={dashboardHistory} trendFailed={trendFailed} canViewRevenue={canViewRevenue} rooms={rooms} roomTypes={roomTypes} selectedDate={dashboardDate} historicalPack={dashboardHistoricalPack} reservations={reservations} frontDesk={frontDesk} />}
+      {dashboard && <DashboardView dashboard={dashboard} management={management} finance={dashboardFinance} history={dashboardHistory} trendFailed={trendFailed} canViewRevenue={canViewRevenue} rooms={rooms} roomTypes={roomTypes} selectedDate={dashboardDate} historicalPack={dashboardHistoricalPack} frontDesk={frontDesk} />}
     </>}
     {view === 'Rooms' && <RoomsView user={user} rooms={rooms} setRooms={setRooms} roomTypes={roomTypes} onRefresh={refresh} />}
-    {view === 'Guests' && <GuestsView user={user} guests={guests} setGuests={setGuests} reservations={reservations} onRefresh={refresh} />}
-    {view === 'Reservations' && <ReservationsPMSView user={user} guests={guests} rooms={rooms} roomTypes={roomTypes} reservations={reservations} onRefresh={refresh} api={api} />}
-    {view === 'Front Desk' && <FrontDeskPMSView user={user} data={frontDesk} rooms={rooms} reservations={reservations} guests={guests} roomTypes={roomTypes} onRefresh={refresh} api={api} />}
+    {view === 'Guests' && <GuestsView user={user} rooms={rooms} businessDate={dashboard?.business_date} onRefresh={refresh} />}
+    {view === 'Reservations' && <ReservationsPMSView user={user} guests={guests} rooms={rooms} roomTypes={roomTypes} onRefresh={refresh} api={api} />}
+    {view === 'Front Desk' && <FrontDeskPMSView user={user} businessDate={dashboard?.business_date} data={frontDesk} rooms={rooms} reservations={reservations} guests={guests} roomTypes={roomTypes} onRefresh={refresh} api={api} />}
     {view === 'Housekeeping' && <HousekeepingView userRole={user.role} api={api} onRefresh={refresh} />}
     {view === 'Reports' && <ReportsView api={api} />}
     {view === 'Billing' && <BillingView userRole={user.role} summaries={billing} onRefresh={refresh} api={api} />}

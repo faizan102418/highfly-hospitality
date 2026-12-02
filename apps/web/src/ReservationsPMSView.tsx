@@ -1,4 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import Pagination from './Pagination';
+import { useReservationPage } from './useReservationPage';
 
 type User = { id: number; username: string; role: string };
 type Guest = { id: number; full_name: string; phone?: string | null; email?: string | null };
@@ -20,7 +22,6 @@ type Props = {
   guests: Guest[];
   rooms: Room[];
   roomTypes: RoomType[];
-  reservations: Reservation[];
   onRefresh: () => Promise<void>;
   api: <T>(path: string, options?: RequestInit) => Promise<T>;
 };
@@ -36,8 +37,7 @@ type StayDetail = {
 
 const money = (value: number) => Number(value || 0).toFixed(2);
 const todayValue = () => new Date().toISOString().slice(0, 10);
-const ACTIVE_RESERVATION_STATUSES = new Set(['reserved', 'checked_in']);
-const HIDDEN_RESERVATION_STATUSES = new Set(['checked_out', 'cancelled', 'no_show']);
+const RESERVATION_PAGE_SIZE = 25;
 
 
 type GuestSearchProps = {
@@ -48,7 +48,7 @@ type GuestSearchProps = {
   placeholder?: string;
 };
 
-function GuestSearch({ guests, value, onChange, api, placeholder = 'Search guest name or phone' }: GuestSearchProps) {
+export function GuestSearch({ guests, value, onChange, api, placeholder = 'Search guest name or phone' }: GuestSearchProps) {
   const [query, setQuery] = useState('');
   const [matches, setMatches] = useState<Guest[]>([]);
   const [selectedLabel, setSelectedLabel] = useState('');
@@ -68,12 +68,14 @@ function GuestSearch({ guests, value, onChange, api, placeholder = 'Search guest
       setMatches([]);
       return;
     }
+    const controller = new AbortController();
+    setMatches([]);
     const timer = window.setTimeout(() => {
-      api<Guest[]>(`/api/guests?q=${encodeURIComponent(needle)}`)
-        .then(result => setMatches(result.slice(0, 20)))
-        .catch(() => setMatches([]));
+      api<Guest[]>(`/api/guests?q=${encodeURIComponent(needle)}`, { signal: controller.signal })
+        .then(result => { if (!controller.signal.aborted) setMatches(result.slice(0, 20)); })
+        .catch(() => { if (!controller.signal.aborted) setMatches([]); });
     }, 250);
-    return () => window.clearTimeout(timer);
+    return () => { window.clearTimeout(timer); controller.abort(); };
   }, [api, query, value]);
 
   function choose(guest: Guest) {
@@ -108,7 +110,7 @@ function GuestSearch({ guests, value, onChange, api, placeholder = 'Search guest
   </div>;
 }
 
-export default function ReservationsPMSView({ user, guests, rooms, roomTypes, reservations, onRefresh, api }: Props) {
+export default function ReservationsPMSView({ user, guests, rooms, roomTypes, onRefresh, api }: Props) {
   const canOperate = user.role === 'admin' || user.role === 'reception';
   const today = todayValue();
   const [effectiveSettings, setEffectiveSettings] = useState<EffectiveSettings | null>(null);
@@ -116,6 +118,14 @@ export default function ReservationsPMSView({ user, guests, rooms, roomTypes, re
   const [selectedId, setSelectedId] = useState<number | null>(null);
   const [reservationSearch, setReservationSearch] = useState('');
   const [reservationStatusFilter, setReservationStatusFilter] = useState('active');
+  const [registerPage, setRegisterPage] = useState(1);
+  const register = useReservationPage(api, new URLSearchParams({ scope: reservationStatusFilter, q: reservationSearch.trim() }).toString(), registerPage, RESERVATION_PAGE_SIZE);
+  const reservations = register.items;
+  useEffect(() => {
+    if (register.loading || register.error) return;
+    const last = Math.max(1, Math.ceil(register.total / RESERVATION_PAGE_SIZE));
+    if (registerPage > last) setRegisterPage(last);
+  }, [register.loading, register.error, register.total, registerPage]);
   const [checkIn, setCheckIn] = useState(today);
   const [checkOut, setCheckOut] = useState('');
   const [bookingGuest, setBookingGuest] = useState('');
@@ -221,6 +231,7 @@ export default function ReservationsPMSView({ user, guests, rooms, roomTypes, re
       setAvailabilityMessage('');
       setMessage(`Reservation created with ${allocations.length} room(s).`);
       setBookingGuest(''); resetRoomSelection(); setGroupId(''); setNotes(''); setDeposit('0');
+      register.reload();
       await onRefresh();
     } catch (err) { setMessage(err instanceof Error ? err.message : 'Unable to create reservation'); }
     finally { setBusy(false); }
@@ -251,6 +262,7 @@ export default function ReservationsPMSView({ user, guests, rooms, roomTypes, re
 
   async function refreshStay(stayId: number) {
     await loadStayDetails(stayId);
+    register.reload();
     await onRefresh();
     if (selected) {
       try { setStays(await api<Stay[]>(`/api/reservations/${selected.id}/stays`)); } catch { /* refresh is best effort */ }
@@ -325,6 +337,7 @@ export default function ReservationsPMSView({ user, guests, rooms, roomTypes, re
       const result = await api<{ new_reservation_id: number }>(`/api/reservations/${selected.id}/split`, { method: 'POST', body: JSON.stringify({ room_ids: splitRooms, new_guest_id: splitGuest ? Number(splitGuest) : null, reason: 'Split from reception workstation' }) });
       setMessage(`Reservation split. New reservation #${result.new_reservation_id} created.`);
       setSplitRooms([]); setSplitGuest('');
+      register.reload();
       await onRefresh();
       const refreshed = reservations.find(r => r.id === selected.id);
       if (refreshed) await openReservation(refreshed);
@@ -335,7 +348,8 @@ export default function ReservationsPMSView({ user, guests, rooms, roomTypes, re
   async function cancelReservation() {
     if (!selected) return;
     setBusy(true);
-    try { await api(`/api/reservations/${selected.id}/cancel`, { method: 'POST', body: JSON.stringify({ reason: 'Cancelled from reservations register' }) }); setMessage(`Reservation #${selected.id} cancelled.`); setSelectedId(null); await onRefresh(); }
+    try { await api(`/api/reservations/${selected.id}/cancel`, { method: 'POST', body: JSON.stringify({ reason: 'Cancelled from reservations register' }) }); setMessage(`Reservation #${selected.id} cancelled.`); setSelectedId(null); register.reload();
+      await onRefresh(); }
     catch (err) { setMessage(err instanceof Error ? err.message : 'Unable to cancel reservation'); }
     finally { setBusy(false); }
   }
@@ -343,7 +357,8 @@ export default function ReservationsPMSView({ user, guests, rooms, roomTypes, re
   async function noShowReservation() {
     if (!selected) return;
     setBusy(true);
-    try { await api(`/api/reservations/${selected.id}/no-show`, { method: 'POST', body: JSON.stringify({ reason: 'Marked no-show from reservations register' }) }); setMessage(`Reservation #${selected.id} marked no-show.`); setSelectedId(null); await onRefresh(); }
+    try { await api(`/api/reservations/${selected.id}/no-show`, { method: 'POST', body: JSON.stringify({ reason: 'Marked no-show from reservations register' }) }); setMessage(`Reservation #${selected.id} marked no-show.`); setSelectedId(null); register.reload();
+      await onRefresh(); }
     catch (err) { setMessage(err instanceof Error ? err.message : 'Unable to mark no-show'); }
     finally { setBusy(false); }
   }
@@ -353,25 +368,13 @@ export default function ReservationsPMSView({ user, guests, rooms, roomTypes, re
     const newDate = window.prompt('New check-out date (YYYY-MM-DD)', selected.check_out);
     if (!newDate) return;
     setBusy(true);
-    try { await api(`/api/reservations/${selected.id}/extend`, { method: 'POST', body: JSON.stringify({ new_check_out: newDate }) }); setMessage(`Reservation #${selected.id} extended to ${newDate}.`); await openReservation({ ...selected, check_out: newDate }); await onRefresh(); }
+    try { await api(`/api/reservations/${selected.id}/extend`, { method: 'POST', body: JSON.stringify({ new_check_out: newDate }) }); setMessage(`Reservation #${selected.id} extended to ${newDate}.`); await openReservation({ ...selected, check_out: newDate }); register.reload();
+      await onRefresh(); }
     catch (err) { setMessage(err instanceof Error ? err.message : 'Unable to extend reservation'); }
     finally { setBusy(false); }
   }
 
   const operationalStays = stays.length > 0 ? stays : [];
-  const searchNeedle = reservationSearch.trim().toLowerCase();
-  const searchableReservations = reservations.filter(r => {
-    if (reservationStatusFilter === 'active' && !ACTIVE_RESERVATION_STATUSES.has(r.status)) return false;
-    if (reservationStatusFilter === 'history' && !HIDDEN_RESERVATION_STATUSES.has(r.status)) return false;
-    if (reservationStatusFilter === 'no_show' && r.status !== 'no_show') return false;
-    if (!searchNeedle) return true;
-    const roomNumbers = r.room_ids.map(id => roomById.get(id)?.number ?? id).join(' ');
-    const haystack = `${r.id} ${r.guest_name} ${r.check_in} ${r.check_out} ${roomNumbers} ${r.status}`.toLowerCase();
-    return haystack.includes(searchNeedle);
-  });
-  const visibleReservationCount = searchableReservations.length;
-  const hiddenHistoryCount = reservations.filter(r => HIDDEN_RESERVATION_STATUSES.has(r.status)).length;
-
   return <section className="page">
     <div className="page-heading">
       <div><h2>Manage bookings</h2>{effectiveSettings && <small className="muted">Check-in from {effectiveSettings.settings.check_in_time} · Check-out by {effectiveSettings.settings.check_out_time}</small>}</div>
@@ -380,11 +383,12 @@ export default function ReservationsPMSView({ user, guests, rooms, roomTypes, re
     {message && <p className="notice" role="status">{message}</p>}
     <div className="workspace reservation-workspace">
       <div className="panel">
-        <div className="panel-head"><div><p className="muted">Booking lifecycle</p><h2>Reservation register</h2><span>{visibleReservationCount} matching · {hiddenHistoryCount} historical records</span></div><div className="reservation-register-summary">{[['Reserved', reservations.filter(r => r.status === 'reserved').length],['Checked in', reservations.filter(r => r.status === 'checked_in').length],['History', hiddenHistoryCount]].map(([label,value]) => <span key={String(label)}><strong>{value}</strong>{label}</span>)}</div></div>
+        <div className="panel-head"><div><h2>Reservation register</h2><span>{register.total} matching reservations</span></div></div>
         <div className="reservation-search-bar reservation-search-bar-enhanced">
-          <input aria-label="Search reservations" placeholder="Search guest, room, reservation #, or date" value={reservationSearch} onChange={e => setReservationSearch(e.target.value)} style={{ flex: 1 }} />
+          <input aria-label="Search reservations" maxLength={160} placeholder="Search guest, room, reservation #, or date" value={reservationSearch} onChange={e => { setReservationSearch(e.target.value); setRegisterPage(1); setSelectedId(null); }} style={{ flex: 1 }} />
           <select aria-label="Filter by reservation status" value={reservationStatusFilter} onChange={event => {
             setReservationStatusFilter(event.target.value);
+            setRegisterPage(1);
             setSelectedId(null);
           }}>
             <option value="active">Active reservations</option>
@@ -392,10 +396,12 @@ export default function ReservationsPMSView({ user, guests, rooms, roomTypes, re
             <option value="no_show">No-shows</option>
             <option value="all">All statuses</option>
           </select>
-          {reservationSearch && <button type="button" className="secondary-button small-button" onClick={() => setReservationSearch('')}>Clear</button>}
+          {reservationSearch && <button type="button" className="secondary-button small-button" onClick={() => { setReservationSearch(''); setRegisterPage(1); setSelectedId(null); }}>Clear</button>}
         </div>
         <div className="reservation-list">
-          {searchableReservations.length ? searchableReservations.map(r => <button key={r.id} type="button" className="reservation-row" aria-expanded={selectedId === r.id} onClick={() => {
+          {register.error ? <p className="notice" role="alert">{register.error} <button className="link-button" type="button" onClick={register.reload}>Retry</button></p>
+          : register.loading ? <p className="muted" role="status">Loading reservations…</p>
+          : reservations.length ? reservations.map(r => <button key={r.id} type="button" className="reservation-row" aria-expanded={selectedId === r.id} onClick={() => {
             if (selectedId === r.id) setSelectedId(null);
             else void openReservation(r);
           }}>
@@ -403,6 +409,9 @@ export default function ReservationsPMSView({ user, guests, rooms, roomTypes, re
             <span className={`reservation-status status-${r.status}`}>{r.status.replace(/_/g, ' ')}</span>
           </button>) : <p className="muted">No reservations match these filters.</p>}
         </div>
+
+        <Pagination label="Reservation register pages" page={registerPage} size={RESERVATION_PAGE_SIZE} total={register.total}
+          onChange={page => { setSelectedId(null); setRegisterPage(page); }} busy={register.loading} />
 
         {selected && <div className="panel reservation-detail-panel">
           <div className="panel-head"><div><p className="muted" style={{ margin: 0 }}>Stay operations</p><h2>Reservation #{selected.id}</h2></div><span className={`reservation-status status-${selected.status}`}>{selected.status.replace(/_/g, ' ')}</span></div>
