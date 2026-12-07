@@ -43,7 +43,7 @@
   border-radius: 8px;
   font-size: 13px;
 }
-.simple-content .primary-button:hover:not(:disabled), .auth-card .primary-button:hover:not(:disabled) { background: #07534f; }
+.simple-content .primary-button:hover:not(:disabled), .auth-card .primary-button:hover:not(:disabled) { background: #123c66; }
 .simple-content .secondary-button:hover:not(:disabled) { background: var(--ui-soft); }
 .simple-content :is(button, input, select, textarea):focus-visible, .auth-card :is(button, input, select):focus-visible {
   outline: 3px solid #079489;
@@ -63,7 +63,7 @@
   padding: clamp(15px, 2.3vw, 28px);
   margin-bottom: 20px;
   border-radius: 16px;
-  background: linear-gradient(118deg, #10243b, #144853);
+  background: linear-gradient(118deg, #10243b, #176486);
   color: white;
 }
 .shift-heading {
@@ -150,7 +150,7 @@
   justify-content: space-between;
   gap: 36px;
   padding: clamp(24px, 4vw, 48px);
-  background: linear-gradient(145deg, var(--ui-navy), #144853);
+  background: linear-gradient(145deg, var(--ui-navy), #176486);
   color: white;
 }
 .auth-brand-panel p { margin: 0 0 10px; color: #b6f1e6; font-size: 14px; }
@@ -189,3 +189,134 @@
   .simple-content .reservation-workspace .panel-head { flex-wrap: wrap; }
   .simple-content .desk-actions { flex-wrap: wrap; }
 }
+
+
+.auth-password, .auth-password-controls { display: grid; gap: 6px; }
+.auth-password-controls { grid-template-columns: minmax(0, 1fr) auto; }
+.auth-password-controls button { margin: 0; padding-inline: 9px; white-space: nowrap; }
+
+.reception-shortcuts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 16px;
+}
+.reception-shortcuts button span {
+  margin-left: 5px;
+  padding: 2px 6px;
+  border-radius: 5px;
+  background: var(--ui-soft);
+  color: var(--ui-accent);
+}
+
+.booking-section {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+  margin: 0;
+  padding: 12px;
+  border: 1px solid var(--ui-border);
+  border-radius: 9px;
+}
+.booking-section legend { padding: 0 5px; font-weight: 700; }
+.booking-section .availability-picker { grid-template-columns: repeat(auto-fit, minmax(min(100%, 145px), 1fr)); }
+.booking-estimate {
+  display: grid;
+  gap: 4px;
+  padding: 12px;
+  border-radius: 9px;
+  background: var(--ui-soft);
+}
+.booking-estimate span { color: var(--ui-muted); font-size: 13px; }
+.reservation-search-bar-enhanced { flex-wrap: wrap; }
+
+.dashboard-refresh-state { display: grid; gap: 4px; align-self: center; color: var(--ui-muted); font-size: 12px; }
+.dashboard-refresh-state > span { color: #185c54; font-weight: 700; }
+.dashboard-refresh-state > .dashboard-sync-warning { color: #87460a; }
+.dashboard-insights { grid-template-columns: minmax(0, 1.8fr) minmax(0, 1fr); }
+.dashboard-insights-single { grid-template-columns: minmax(0, 1fr); }
+.revenue-trend-header, .revenue-trend-metrics { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 12px; }
+.revenue-trend-header p { margin: 5px 0 0; font-size: 13px; }
+.revenue-trend-metrics { justify-content: flex-start; margin: 16px 0 20px; gap: 10px; }
+.revenue-trend-metrics > div { display: grid; min-width: 0; gap: 4px; padding: 10px 14px; border-radius: 9px; background: #edf6fc; }
+.revenue-trend-metrics span { font-size: 12px; color: var(--ui-muted); }
+.revenue-trend-metrics strong { font-size: clamp(16px, 2vw, 23px); overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+.revenue-graph { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 8px 9px; margin: 0 5px 14px 0; }
+.revenue-axis { display: flex; flex-direction: column; align-items: end; justify-content: space-between; color: var(--ui-muted); font-size: 11px; }
+.revenue-plot { position: relative; min-width: 0; }
+.revenue-plot svg { display: block; width: 100%; height: clamp(145px, 19vw, 230px); overflow: visible; }
+.revenue-gridline { stroke: #dce7ef; vector-effect: non-scaling-stroke; }
+.revenue-series { fill: none; stroke: #1265ad; stroke-width: 2.5; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
+.revenue-cursor { stroke: #5981a3; stroke-dasharray: 4 4; vector-effect: non-scaling-stroke; }
+.revenue-marker { position: absolute; width: 10px; height: 10px; transform: translate(-50%, -50%); border: 2px solid white; border-radius: 50%; background: #1265ad; pointer-events: none; }
+.revenue-dates { grid-column: 2; display: flex; justify-content: space-between; gap: 4px; color: var(--ui-muted); font-size: 11px; }
+.revenue-date-select { max-width: 360px; }
+@media (max-width: 1050px) {
+  .dashboard-insights { grid-template-columns: minmax(0, 1fr); }
+}
+.dashboard-donut-label { position: absolute; z-index: 1; inset: 0; display: grid; align-content: center; justify-items: center; gap: 2px; color: var(--ui-ink); }
+.dashboard-donut-label strong { font-size: 20px; }
+.dashboard-donut-label small { font-size: 11px; color: var(--ui-muted); }
+
+/* Shared interaction feedback for the staff workspace. */
+.simple-main {
+  background: radial-gradient(ellipse at top right, #dceefb 0, transparent 480px), var(--ui-canvas);
+}
+.simple-content .panel {
+  box-shadow: 0 2px 4px #17273c08, 0 12px 24px -22px #143f68a0;
+}
+.simple-content .panel-head h2 { letter-spacing: -.025em; }
+.simple-content :is(.primary-button, .secondary-button, .reservation-row, .availability-picker button),
+:is(.simple-nav-item, .ui-logout, .ui-menu-toggle, .auth-card button, .shift-cards button) {
+  transition: background-color 150ms ease, border-color 150ms ease, box-shadow 150ms ease;
+}
+.simple-content button:disabled { cursor: default; }
+.shift-cards button:hover, .shift-cards button:focus-visible {
+  background: #ffffff24;
+  border-color: #c1efff;
+  box-shadow: inset 0 0 0 1px #c1efff44;
+}
+.shift-cards button strong { font-variant-numeric: tabular-nums; }
+.shift-cards button small { color: #d1f7ff; }
+.dashboard-kpi strong { font-variant-numeric: tabular-nums; }
+
+.room-status-legend button {
+  display: flex;
+  min-height: 38px;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 9px;
+  width: 100%;
+  text-align: left;
+  font: inherit;
+  font-size: 13px;
+  color: var(--ui-ink);
+  border: 1px solid transparent;
+  border-radius: 7px;
+  background: transparent;
+}
+.room-status-legend button span { display: inline-flex; align-items: center; gap: 7px; text-transform: capitalize; }
+.room-status-legend button:hover { background: #edf6fc; }
+.room-status-legend button[aria-pressed="true"] { background: var(--ui-soft); border-color: var(--ui-accent); }
+.revenue-date-controls { display: flex; flex-wrap: wrap; align-items: end; gap: 8px; }
+.revenue-date-buttons { display: flex; gap: 6px; }
+.revenue-date-buttons button { width: 42px; padding-inline: 0; }
+
+@media (prefers-reduced-motion: no-preference) {
+  .shift-cards button { animation: shift-card-enter 240ms ease-out both; }
+  .shift-cards button:nth-child(2) { animation-delay: 35ms; }
+  .shift-cards button:nth-child(3) { animation-delay: 70ms; }
+  .shift-cards button:nth-child(4) { animation-delay: 105ms; }
+  @keyframes shift-card-enter {
+    from { opacity: .6; transform: translateY(6px); }
+    to { opacity: 1; transform: translateY(0); }
+  }
+}
+
+.simple-content .setup-next { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 16px; }
+.setup-next p { margin: 4px 0 0; }
+.shift-handover { margin-top: 12px; }
+.shift-handover label { display: grid; gap: 6px; margin-block: 10px; color: #fff; }
+.shift-handover textarea { width: min(100%, 440px); resize: vertical; }
+.shift-handover [role="status"] { margin-inline-start: 8px; }

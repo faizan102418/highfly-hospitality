@@ -1,5 +1,7 @@
 import React, { useState } from 'react';
 import { createRoot } from 'react-dom/client';
+import HighFlyLogo from './HighFlyLogo';
+import PracticeStay from './PracticeStay';
 import './product.css';
 
 const contactEmail = import.meta.env.VITE_HIGHFLY_DEMO_EMAIL?.trim() || 'm.faizansajid102418@gmail.com';
@@ -52,8 +54,8 @@ function DemoRequest() {
     <form className="demo-form" onSubmit={openEmail}>
       <label>Your name<input name="name" autoComplete="name" required maxLength={120} /></label>
       <label>Hotel or property name<input name="property" autoComplete="organization" required maxLength={160} /></label>
-      <label>Number of rooms <small>(optional)</small><input name="rooms" type="number" min="1" max="10000" /></label>
-      <label>What would you like to see? <small>(optional)</small><textarea name="notes" rows={3} maxLength={500} /></label>
+      <label><span>Number of rooms <small>(optional)</small></span><input name="rooms" type="number" min="1" max="10000" /></label>
+      <label><span>What would you like to see? <small>(optional)</small></span><textarea name="notes" rows={3} maxLength={500} /></label>
       <button className="product-button" type="submit">Open demo request in email</button>
       <small>Your email app will open with a draft for you to send.</small>
     </form>
@@ -67,9 +69,9 @@ function ProductPage() {
   return <>
     <a className="product-skip" href="#content">Skip to content</a>
     <header className="product-header">
-      <a className="product-brand" href="/product/"><span aria-hidden="true">H</span> Highfly Hospitality</a>
+      <a className="product-brand" href="/product/"><HighFlyLogo /><span>Hospitality</span></a>
       <nav aria-label="Product navigation">
-        <a href="#workflows">How it works</a>
+        <a href="#try-it">Try the demo</a>
         <a href="/">Staff sign-in</a>
         <a className="product-button" href="#demo">Request a demo</a>
       </nav>
@@ -78,9 +80,12 @@ function ProductPage() {
       <section className="product-hero">
         <div>
           <p className="product-eyebrow">For independent hotels and guesthouses</p>
-          <h1>Keep your hotel’s day on track.</h1>
+          <h1 className="motion-headline">
+            <span><span>Keep your hotel’s</span></span>{' '}
+            <span><span>day on track.</span></span>
+          </h1>
           <p>Manage reservations, room readiness, check-ins, and guest payments in one workspace your staff can use from a phone or a front-desk computer.</p>
-          <div className="product-actions"><a className="product-button" href="#demo">Request a demo</a><a href="#workflows">Explore the workflow ↓</a></div>
+          <div className="product-actions"><a className="product-button" href="#try-it">Try a sample stay</a><a href="#demo">Request a walkthrough</a></div>
         </div>
         <div className="shift-preview">
           <div className="preview-heading"><div><small>Sample hotel workspace</small><h2>Today’s shift</h2></div><span>Overview</span></div>
@@ -101,12 +106,13 @@ function ProductPage() {
           </div>
         </div>
         <div className="workflow-preview" aria-live="polite">
-          <h3>{screen.name}</h3><p>{screen.description}</p>
+          <div key={active} className="workflow-scene"><div className="workflow-description"><h3>{screen.name}</h3><p>{screen.description}</p></div>
           <table><caption>Example {screen.name.toLowerCase()} records</caption><thead><tr>{screen.columns.map(column => <th key={column} scope="col">{column}</th>)}</tr></thead>
             <tbody>{screen.rows.map(row => <tr key={row[0]}>{row.map((cell, index) => <td key={cell}>{index === 2 ? <span className="preview-status">{cell}</span> : cell}</td>)}</tr>)}</tbody>
-          </table>
+          </table></div>
         </div>
       </section>
+      <PracticeStay />
       <DemoRequest />
     </main>
     <footer className="product-footer"><span>Highfly Hospitality</span><a href="/">Staff sign-in</a></footer>

@@ -1,7 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react';
+import HighFlyLogo from './HighFlyLogo';
 import './ui-foundation.css';
 
-export type PMSView = 'Dashboard' | 'Rooms' | 'Guests' | 'Reservations' | 'Front Desk' | 'Housekeeping' | 'Reports' | 'Billing' | 'Backup';
+export type PMSView = 'Dashboard' | 'Rooms' | 'Guests' | 'Reservations' | 'Front Desk' | 'Housekeeping' | 'Reports' | 'Billing' | 'Backup' | 'Staff';
 
 type Props = {
   user: { username: string; role: string };
@@ -23,13 +24,14 @@ const meta: Record<PMSView, { label: string; group: 'Operations' | 'Management';
   Housekeeping: { label: 'Housekeeping', group: 'Operations', icon: '✓' },
   Billing: { label: 'Guest billing', group: 'Management', icon: '▧' },
   Reports: { label: 'Reports', group: 'Management', icon: '▥' },
+  Staff: { label: 'Staff accounts', group: 'Management', icon: '♙' },
   Backup: { label: 'Backup & recovery', group: 'Management', icon: '↥' },
 };
 
 export function Brand() {
   return <div className="simple-brand">
-    <span className="simple-brand-mark" aria-hidden="true">H</span>
-    <span><strong>Highfly</strong><small>Hospitality</small></span>
+    <HighFlyLogo />
+    <strong>Hospitality</strong>
   </div>;
 }
 
@@ -44,6 +46,12 @@ export default function PMSLayout({ user, propertyName, view, modules, onViewCha
       previousView.current = view;
       window.scrollTo(0, 0);
       content.current?.focus({ preventScroll: true });
+      if (window.matchMedia('(prefers-reduced-motion: no-preference)').matches) {
+        content.current?.animate(
+          [{ opacity: .65, transform: 'translateY(6px)' }, { opacity: 1, transform: 'translateY(0)' }],
+          { duration: 180, easing: 'ease-out' },
+        );
+      }
     }
   }, [view]);
 

@@ -1,18 +1,18 @@
 import unittest
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from decimal import Decimal
 
 from sqlalchemy import create_engine, select
 from sqlalchemy.orm import Session
 
-from tenant_test_support import ensure_test_property
+from tenant_test_support import ensure_test_property, ensure_test_property_access
 from app.db import Base
 import app.financial_models  # noqa: F401
 import app.models  # noqa: F401
 import app.pms_core  # noqa: F401
-from app.models import FinancialTransaction, LedgerEntry
+from app.models import BusinessDateState, FinancialTransaction, LedgerEntry, Role, User
 from app.tenancy import Organization, Property
-from app.reports import _financial_period_summary
+from app.reports import _financial_period_summary, dashboard_trend
 
 
 class HistoricalBusinessDateReportTests(unittest.TestCase):
@@ -133,6 +133,47 @@ class HistoricalBusinessDateReportTests(unittest.TestCase):
             self.assertEqual(result["payments_net"], Decimal("100.00"))
             self.assertEqual(result["outstanding_balance"], Decimal("0.00"))
             self.assertEqual(result["revenue_accounts"], [{"account": "Revenue - room", "amount": 100.0}])
+
+    def test_dashboard_trend_has_30_scoped_business_dates_and_refreshes_postings(self):
+        current = date(2026, 9, 11)
+        with Session(self.engine) as db:
+            property_ = ensure_test_property(db)
+            other = Property(organization_id=property_.organization_id, name="Other hotel",
+                             slug="other-trend", code="OTHER-TREND", timezone="UTC", currency="PKR")
+            role = Role(name="admin")
+            db.add_all([other, role])
+            db.flush()
+            user = User(username="trend-admin", password_hash="unused", role_id=role.id)
+            db.add(user)
+            db.flush()
+            ensure_test_property_access(db, user.id, property_.id)
+            db.add(BusinessDateState(
+                property_id=property_.id, current_business_date=current,
+                last_closed_business_date=current - timedelta(days=1),
+            ))
+
+            def add_entry(number, posting_date, property_id, amount, currency="PKR"):
+                tx = FinancialTransaction(
+                    property_id=property_id, transaction_no=number, business_date=posting_date,
+                    transaction_type="folio_charge", status="posted", description="trend fixture",
+                )
+                db.add(tx)
+                db.flush()
+                db.add(LedgerEntry(transaction_id=tx.id, account="Revenue - room",
+                                   direction="credit", amount=Decimal(amount), currency=currency))
+                db.flush()
+
+            add_entry("START", current - timedelta(days=29), property_.id, "20.00")
+            add_entry("OUTSIDE", current - timedelta(days=30), property_.id, "300.00")
+            add_entry("OTHER", current, other.id, "900.00")
+            rows = dashboard_trend(db, user)
+            self.assertEqual(len(rows), 30)
+            self.assertEqual(rows[0], {"date": current - timedelta(days=29), "revenues": {"PKR": 20.0}, "closed": True})
+            self.assertEqual(rows[-1], {"date": current, "revenues": {}, "closed": False})
+
+            add_entry("LIVE-PKR", current, property_.id, "125.25")
+            add_entry("LIVE-USD", current, property_.id, "10.00", "USD")
+            self.assertEqual(dashboard_trend(db, user)[-1]["revenues"], {"PKR": 125.25, "USD": 10.0})
 
 
 if __name__ == "__main__":

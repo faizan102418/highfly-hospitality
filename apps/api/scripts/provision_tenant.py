@@ -11,6 +11,7 @@ This is an operator command; migrations intentionally do not provision customers
 from __future__ import annotations
 
 import argparse
+from getpass import getpass
 import re
 from datetime import datetime
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -18,7 +19,8 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from sqlalchemy import select
 
 from app.db import SessionLocal
-from app.models import BusinessDateState, User
+from app.models import BusinessDateState, Role, User
+from app.auth import hash_password
 from app.financial_models import InvoiceSequence
 from app.tenancy import Organization, Property, PropertyUserAccess
 
@@ -36,7 +38,8 @@ def main() -> None:
     parser.add_argument("--property-name", required=True)
     parser.add_argument("--property-code", required=True)
     parser.add_argument("--property-slug", required=True, type=slug)
-    parser.add_argument("--user-username", required=True, help="Existing user to grant access")
+    parser.add_argument("--user-username", required=True, help="Account username to grant property access")
+    parser.add_argument("--create-admin", action="store_true", help="Create a new property administrator and prompt for a password")
     parser.add_argument("--timezone", default="UTC")
     parser.add_argument("--currency", default="USD")
     args = parser.parse_args()
@@ -94,10 +97,30 @@ def main() -> None:
             )
 
         user = db.scalar(select(User).where(User.username == args.user_username))
-        if user is None:
-            raise SystemExit(
-                f"User {args.user_username!r} does not exist. Create the administrator first."
-            )
+        if args.create_admin:
+            if user is not None:
+                raise SystemExit("That username already exists. Choose a new account for this property.")
+            if not re.fullmatch(r"[A-Za-z0-9_.-]{3,80}", args.user_username):
+                raise SystemExit("Choose a username of 3–80 letters, digits, dots, underscores or hyphens.")
+            password = getpass("New administrator password: ")
+            if not 12 <= len(password) <= 128 or password != getpass("Confirm password: "):
+                raise SystemExit("Passwords must match and contain 12–128 characters.")
+            role = db.scalar(select(Role).where(Role.name == "admin"))
+            if role is None:
+                raise SystemExit("The admin role is missing. Apply the application migrations first.")
+            user = User(username=args.user_username, password_hash=hash_password(password), role_id=role.id)
+            db.add(user)
+            db.flush()
+        elif user is None:
+            raise SystemExit("The account does not exist. Use --create-admin to create a new property administrator.")
+
+        other_primary = db.scalar(select(PropertyUserAccess.id).where(
+            PropertyUserAccess.user_id == user.id,
+            PropertyUserAccess.property_id != property_.id,
+            PropertyUserAccess.is_primary.is_(True),
+        ).limit(1))
+        if other_primary is not None:
+            raise SystemExit("This account already has a different primary property. Use a dedicated account.")
 
         state = db.scalar(select(BusinessDateState).where(BusinessDateState.property_id == property_.id))
         if state is None:

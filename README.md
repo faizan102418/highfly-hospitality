@@ -155,3 +155,11 @@ Print receipt
 
 ## Product direction
 This system starts with a clean operational database. Existing Excel files are reference material for workflow and validation design; historical spreadsheet data is not imported into the operational database.
+
+## First-client release
+
+Use the isolated staging checklist in [Front-desk acceptance](docs/operations/cloud-frontdesk-acceptance.md) before operating with real guest data. The optional `render.production.yaml` blueprint declares separate paid production services with automatic deployment disabled. Review cost, database identity, backup settings and rollback in the provider console before provisioning or migrating. The free blueprints are for development and staging.
+
+Apply Alembic revision `0026_staff_closing_archive` before starting this build. New closing exports are stored in PostgreSQL with the closing transaction. Older exports are still readable from the original report directory when available. Copy that directory to durable backup storage before redeploying an existing installation that has older reports.
+
+To provision a new hotel's first administrator, use `python -m scripts.provision_tenant` from `apps/api` with the organization and property options and `--create-admin`. The command prompts for the password. After sign-in, the administrator can create reception and housekeeping accounts in **Staff accounts** and reset or disable them there. Share passwords through an approved private channel.
