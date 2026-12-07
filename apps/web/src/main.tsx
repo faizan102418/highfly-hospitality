@@ -7,6 +7,7 @@ import HousekeepingView from './HousekeepingView';
 import ReportsView from './ReportsView';
 import BackupView from './BackupView';
 import StaffView from './StaffView';
+import ShiftHandover from './ShiftHandover';
 import PMSLayout, { Brand, type PMSView } from './PMSLayout';
 import './hospitality.css';
 import ReservationsPMSView from './ReservationsPMSView';
@@ -400,8 +401,8 @@ function RoomsView({ user, rooms, setRooms, roomTypes, onRefresh }: { user: User
       </div>
       <div className="side-stack">
         <div className="panel"><div className="panel-head"><div><p className="muted">Configuration</p><h2>Room types</h2></div><span>{roomTypes.length}</span></div><div className="type-list">{roomTypes.map(t => <div key={t.id}><div><strong>{t.name}</strong><span>{t.description || 'Standard room type'}</span></div><b>PKR {Number(t.base_rate).toLocaleString('en-PK')}</b></div>)}</div></div>
-        {admin && <form className="panel form-panel" onSubmit={createType}><div className="panel-head"><div><p className="muted">Admin</p><h2>Add room type</h2></div></div><label>Name<input value={typeName} onChange={e => setTypeName(e.target.value)} required /></label><label>Base rate<input type="number" min="0" step="0.01" value={rate} onChange={e => setRate(e.target.value)} required /></label><label>Description<textarea value={desc} onChange={e => setDesc(e.target.value)} rows={2} /></label><button className="primary-button">Create room type</button></form>}
-        {admin && <form className="panel form-panel" onSubmit={createRoom}><div className="panel-head"><div><p className="muted">Admin</p><h2>Add room</h2></div></div><label>Room number<input value={number} onChange={e => setNumber(e.target.value)} required /></label><label>Room type<select value={typeId} onChange={e => setTypeId(e.target.value)} required><option value="">Select type</option>{roomTypes.map(t => <option key={t.id} value={t.id}>{t.name}</option>)}</select></label><button className="primary-button" disabled={!roomTypes.length}>Add room</button></form>}
+        {admin && <form className="panel form-panel" id="add-room-type" tabIndex={-1} onSubmit={createType}><div className="panel-head"><div><p className="muted">Admin</p><h2>Add room type</h2></div></div><label>Name<input value={typeName} onChange={e => setTypeName(e.target.value)} required /></label><label>Base rate<input type="number" min="0" step="0.01" value={rate} onChange={e => setRate(e.target.value)} required /></label><label>Description<textarea value={desc} onChange={e => setDesc(e.target.value)} rows={2} /></label><button className="primary-button">Create room type</button></form>}
+        {admin && <form className="panel form-panel" id="add-room" tabIndex={-1} onSubmit={createRoom}><div className="panel-head"><div><p className="muted">Admin</p><h2>Add room</h2></div></div><label>Room number<input value={number} onChange={e => setNumber(e.target.value)} required /></label><label>Room type<select value={typeId} onChange={e => setTypeId(e.target.value)} required><option value="">Select type</option>{roomTypes.map(t => <option key={t.id} value={t.id}>{t.name}</option>)}</select></label><button className="primary-button" disabled={!roomTypes.length}>Add room</button></form>}
         {admin && editingRoom && <form className="panel form-panel" onSubmit={saveEdit}><div className="panel-head"><div><p className="muted">Room configuration</p><h2>Edit room {editingRoom.number}</h2></div></div><label>Room number<input value={editNumber} onChange={e => setEditNumber(e.target.value)} required /></label><label>Room type<select value={editTypeId} onChange={e => setEditTypeId(e.target.value)} required><option value="">Select type</option>{roomTypes.map(t => <option key={t.id} value={t.id}>{t.name}</option>)}</select></label><div className="form-actions"><button type="button" className="secondary-button" onClick={cancelEdit} disabled={savingEdit}>Cancel</button><button type="submit" className="primary-button" disabled={savingEdit || !roomTypes.length}>{savingEdit ? 'Saving...' : 'Save room changes'}</button></div></form>}
       </div>
     </div>
@@ -409,6 +410,21 @@ function RoomsView({ user, rooms, setRooms, roomTypes, onRefresh }: { user: User
 }
 function App() {
   const [user, setUser] = useState<User | null>(null); const [management, setManagement] = useState<ManagementReport | null>(null); const [dashboardFinance, setDashboardFinance] = useState<DashboardFinance | null>(null); const [dashboardDate, setDashboardDate] = useState<string | null>(null); const [dashboardHistoricalPack, setDashboardHistoricalPack] = useState<DashboardClosingPack | null>(null); const [dashboardHistory, setDashboardHistory] = useState<RevenueDay[]>([]); const [authMode, setAuthMode] = useState<AuthMode>('login'); const [checking, setChecking] = useState(true); const [dashboard, setDashboard] = useState<Dashboard | null>(null); const [rooms, setRooms] = useState<Room[]>([]); const [roomTypes, setRoomTypes] = useState<RoomType[]>([]); const [guests, setGuests] = useState<Guest[]>([]); const [reservations, setReservations] = useState<Reservation[]>([]); const [frontDesk, setFrontDesk] = useState<FrontDeskData>({ arrivals: [], departures: [], in_house: [] }); const [billing, setBilling] = useState<BillingSummary[]>([]); const [view, setView] = useState<View>('Dashboard'); const [error, setError] = useState('');
+  const [dashboardTarget, setDashboardTarget] = useState<string>();
+  useEffect(() => {
+    if (!dashboardTarget) return;
+    const frame = requestAnimationFrame(() => {
+      document.getElementById(dashboardTarget)?.focus();
+      setDashboardTarget(undefined);
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [dashboardTarget, view]);
+
+  function goToTask(module: View, target: string) {
+    setView(module);
+    setDashboardTarget(target);
+  }
+
   const refreshGeneration = useRef(0);
   const pendingRefreshes = useRef(0);
   const archiveRequest = useRef(0);
@@ -633,14 +649,26 @@ function App() {
           {viewingArchive && <button className="secondary-button" type="button" onClick={returnDashboardToToday}>Return to current date</button>}
         </div>
       </section>
+      {lastDashboardRefresh && !viewingArchive && canViewRevenue && (!rooms.length || !guests.length) && <section className="panel setup-next">
+        <div>
+          <h2>Get ready for your first booking</h2>
+          <p className="muted">{!rooms.length
+            ? user.role === 'admin' ? 'Add a room type and a room to start taking reservations.' : 'Ask your hotel administrator to add rooms before making a booking.'
+            : 'Add your first guest so reception can create their reservation.'}</p>
+        </div>
+        {!rooms.length ? user.role === 'admin' && <button type="button" className="primary-button"
+          onClick={() => goToTask('Rooms', roomTypes.length ? 'add-room' : 'add-room-type')}>{roomTypes.length ? 'Add a room' : 'Add a room type'}</button>
+          : <button type="button" className="primary-button" onClick={() => goToTask('Guests', 'guest-form')}>Add a guest</button>}
+      </section>}
       {dashboard && !viewingArchive && <section className="shift-overview" aria-label="Shift tasks">
-        <div className="shift-heading"><h2>Today’s shift</h2><button className="shift-link" type="button" onClick={() => setView('Reservations')}>Open reservations <span aria-hidden="true">→</span></button></div>
+        <div className="shift-heading"><h2>Today’s shift</h2><button className="shift-link" type="button" onClick={() => canViewRevenue ? goToTask('Reservations', 'new-reservation') : setView('Reservations')}>{canViewRevenue ? 'New reservation' : 'Open reservations'} <span aria-hidden="true">→</span></button></div>
         <div className="shift-cards">
-          <button type="button" onClick={() => setView('Front Desk')}><span>Arrivals expected</span><strong>{dashboard.arrivals_today}</strong><small>Front desk <span aria-hidden="true">→</span></small></button>
-          <button type="button" onClick={() => setView('Front Desk')}><span>Departures due</span><strong>{dashboard.departures_today}</strong><small>Front desk <span aria-hidden="true">→</span></small></button>
+          <button type="button" onClick={() => goToTask('Front Desk', 'arrivals-queue')}><span>Arrivals expected</span><strong>{dashboard.arrivals_today}</strong><small>Front desk <span aria-hidden="true">→</span></small></button>
+          <button type="button" onClick={() => goToTask('Front Desk', 'departures-queue')}><span>Departures due</span><strong>{dashboard.departures_today}</strong><small>Front desk <span aria-hidden="true">→</span></small></button>
           <button type="button" onClick={() => setView('Housekeeping')}><span>Rooms to clean</span><strong>{dashboard.dirty_rooms}</strong><small>Housekeeping <span aria-hidden="true">→</span></small></button>
           <button type="button" onClick={() => setView('Rooms')}><span>Rooms available</span><strong>{dashboard.available_rooms}</strong><small>Room inventory <span aria-hidden="true">→</span></small></button>
         </div>
+        <ShiftHandover propertyName={propertyName} counts={dashboard} />
       </section>}
       {dashboard && <DashboardView dashboard={dashboard} management={management} finance={dashboardFinance} history={dashboardHistory} trendFailed={trendFailed} canViewRevenue={canViewRevenue} rooms={rooms} roomTypes={roomTypes} selectedDate={dashboardDate} historicalPack={dashboardHistoricalPack} frontDesk={frontDesk} />}
     </>}

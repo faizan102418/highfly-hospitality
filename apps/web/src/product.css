@@ -143,3 +143,17 @@ td .preview-status { display: inline-block; }
 @media (prefers-reduced-motion: reduce) {
   .product-button, .workflow-options button { transition: none; }
 }
+
+.practice-stay { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: clamp(22px, 5vw, 64px); margin-bottom: 48px; align-items: center; }
+.practice-steps { padding-inline-start: 24px; }
+.practice-steps li { padding: 9px 0; color: var(--muted); }
+.practice-steps li[aria-current] { color: var(--navy); font-weight: 750; }
+.practice-steps li span { margin-left: 10px; color: #0c6757; font-size: 13px; font-weight: 700; }
+.practice-panel { border: 1px solid var(--border); border-radius: 18px; background: #fff; padding: clamp(16px, 3vw, 28px); }
+.practice-panel dl { display: grid; gap: 6px; margin: 0 0 20px; }
+.practice-panel dl div { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 10px; padding: 9px 12px; border-radius: 7px; background: #eef5fc; }
+.practice-panel dd { margin: 0; font-weight: 700; }
+.practice-actions { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+.practice-reset { min-height: 44px; border: 1px solid var(--border); border-radius: 8px; padding: 8px 12px; background: white; color: var(--navy); }
+.practice-reset:disabled { opacity: .55; cursor: default; }
+@media (max-width: 760px) { .practice-stay { grid-template-columns: minmax(0, 1fr); } }

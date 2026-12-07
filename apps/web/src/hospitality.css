@@ -313,3 +313,10 @@
     to { opacity: 1; transform: translateY(0); }
   }
 }
+
+.simple-content .setup-next { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 16px; }
+.setup-next p { margin: 4px 0 0; }
+.shift-handover { margin-top: 12px; }
+.shift-handover label { display: grid; gap: 6px; margin-block: 10px; color: #fff; }
+.shift-handover textarea { width: min(100%, 440px); resize: vertical; }
+.shift-handover [role="status"] { margin-inline-start: 8px; }

@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import HighFlyLogo from './HighFlyLogo';
+import PracticeStay from './PracticeStay';
 import './product.css';
 
 const contactEmail = import.meta.env.VITE_HIGHFLY_DEMO_EMAIL?.trim() || 'm.faizansajid102418@gmail.com';
@@ -70,7 +71,7 @@ function ProductPage() {
     <header className="product-header">
       <a className="product-brand" href="/product/"><HighFlyLogo /><span>Hospitality</span></a>
       <nav aria-label="Product navigation">
-        <a href="#workflows">Product tour</a>
+        <a href="#try-it">Try the demo</a>
         <a href="/">Staff sign-in</a>
         <a className="product-button" href="#demo">Request a demo</a>
       </nav>
@@ -84,7 +85,7 @@ function ProductPage() {
             <span><span>day on track.</span></span>
           </h1>
           <p>Manage reservations, room readiness, check-ins, and guest payments in one workspace your staff can use from a phone or a front-desk computer.</p>
-          <div className="product-actions"><a className="product-button" href="#demo">Request a demo</a><a href="#workflows">Explore the workflow ↓</a></div>
+          <div className="product-actions"><a className="product-button" href="#try-it">Try a sample stay</a><a href="#demo">Request a walkthrough</a></div>
         </div>
         <div className="shift-preview">
           <div className="preview-heading"><div><small>Sample hotel workspace</small><h2>Today’s shift</h2></div><span>Overview</span></div>
@@ -111,6 +112,7 @@ function ProductPage() {
           </table></div>
         </div>
       </section>
+      <PracticeStay />
       <DemoRequest />
     </main>
     <footer className="product-footer"><span>Highfly Hospitality</span><a href="/">Staff sign-in</a></footer>
