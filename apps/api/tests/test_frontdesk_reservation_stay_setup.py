@@ -591,3 +591,12 @@ class FrontDeskReservationStaySetupTests(unittest.TestCase):
                 )
             db.rollback()
             self.assertEqual(self.stay_count(db, ctx["reservation"].id), 0)
+
+    def test_reservation_guest_is_used_when_stay_guest_is_omitted(self):
+        with Session(engine) as db:
+            ctx = self.make_context(db)
+            result = create_reservation_stays(ctx["reservation"].id, [
+                self.payload(ctx["room"].id)
+            ], db, ctx["user"])
+            stay = db.get(Stay, result["stays"][0]["id"])
+            self.assertEqual(stay.guest_id, ctx["guest"].id)
