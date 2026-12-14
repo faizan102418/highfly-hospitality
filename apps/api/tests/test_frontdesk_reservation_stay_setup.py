@@ -637,3 +637,13 @@ class FrontDeskReservationStaySetupTests(unittest.TestCase):
             ], db, ctx["user"])
             stay = db.get(Stay, result["stays"][0]["id"])
             self.assertEqual(Decimal(stay.deposit_required), Decimal("0.00"))
+
+    def test_received_deposit_equal_to_required_is_accepted(self):
+        with Session(engine) as db:
+            ctx = self.make_context(db)
+            result = create_reservation_stays(ctx["reservation"].id, [
+                self.payload(ctx["room"].id, deposit_required=Decimal("30.00"),
+                             deposit_received=Decimal("30.00"))
+            ], db, ctx["user"])
+            stay = db.get(Stay, result["stays"][0]["id"])
+            self.assertEqual(Decimal(stay.deposit_received), Decimal("30.00"))
