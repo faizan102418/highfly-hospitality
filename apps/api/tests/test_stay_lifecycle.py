@@ -458,5 +458,13 @@ class StayLifecycleTests(unittest.TestCase):
         self.assertEqual(self.db.query(DepositTransaction).filter(DepositTransaction.stay_id == self.stay.id).count(), 2)
 
 
+    def test_cancellation_allows_large_fully_refunded_deposit_balance(self):
+        self._post_test_deposit_ledger(Decimal("10000.00"), refunded=Decimal("10000.00"))
+        result = cancel_stay_room(self.stay.id, None, self.db, self.user)
+        self.assertEqual(result["status"], "cancelled")
+        self.assertEqual(self.db.get(Room, self.room_a.id).status, "available")
+        self.assertEqual(self.db.query(DepositTransaction).filter(DepositTransaction.stay_id == self.stay.id).count(), 2)
+
+
 if __name__ == "__main__":
     unittest.main()
