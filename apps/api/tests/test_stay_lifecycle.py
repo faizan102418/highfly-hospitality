@@ -402,5 +402,13 @@ class StayLifecycleTests(unittest.TestCase):
         self.assertEqual(self.db.get(Stay, self.stay.id).status, "reserved")
 
 
+    def test_cancellation_blocks_partial_refund_one_unit_balance(self):
+        self._post_test_deposit_ledger(Decimal("100.00"), refunded=Decimal("99.00"))
+        with self.assertRaises(HTTPException) as denied:
+            cancel_stay_room(self.stay.id, None, self.db, self.user)
+        self.assertEqual(denied.exception.status_code, 409)
+        self.assertEqual(self.db.get(Stay, self.stay.id).status, "reserved")
+
+
 if __name__ == "__main__":
     unittest.main()
