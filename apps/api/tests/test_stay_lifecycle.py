@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session
 
 from tenant_test_support import ensure_test_property, ensure_test_property_access
 from app.db import Base
-from app.models import FinancialTransaction, Folio, Guest, Reservation, ReservationRoom, Role, Room, RoomType, StayOccupant, User
+from app.models import DepositTransaction, FinancialTransaction, Folio, Guest, LedgerEntry, Reservation, ReservationRoom, Role, Room, RoomType, StayOccupant, User
 from app.front_desk import atomic_checkout
 from app.pms_core import BookingGroup, Stay
 from app.tenancy import Organization, Property
@@ -259,6 +259,67 @@ class StayLifecycleTests(unittest.TestCase):
         self.assertEqual(self.folio.status, "open")
         self.assertEqual(self.stay.status, "checked_in")
         self.assertEqual(self.db.query(FinancialTransaction).count(), transaction_count)
+
+
+    def _post_test_deposit_ledger(self, amount, *, refunded=Decimal("0.00")):
+        from datetime import date as date_type
+
+        received = FinancialTransaction(
+            property_id=self.property.id,
+            transaction_no=f"TEST-DEP-{self.stay.id}",
+            business_date=date_type(2026, 9, 8),
+            transaction_type="deposit_received",
+            status="posted",
+            reservation_id=self.reservation.id,
+            folio_id=self.folio.id,
+            description="Test stay deposit",
+            created_by=self.user.id,
+        )
+        self.db.add(received)
+        self.db.flush()
+        self.db.add_all([
+            LedgerEntry(transaction_id=received.id, account="Cash", direction="debit", amount=amount, currency="PKR", folio_id=self.folio.id, stay_id=self.stay.id),
+            LedgerEntry(transaction_id=received.id, account="Guest Deposits", direction="credit", amount=amount, currency="PKR", folio_id=self.folio.id, stay_id=self.stay.id),
+            DepositTransaction(stay_id=self.stay.id, folio_id=self.folio.id, transaction_type="received", amount=amount, payment_method="cash", created_by=self.user.id),
+        ])
+        if refunded:
+            refund = FinancialTransaction(
+                property_id=self.property.id,
+                transaction_no=f"TEST-REF-{self.stay.id}",
+                business_date=date_type(2026, 9, 8),
+                transaction_type="deposit_refund",
+                status="posted",
+                reservation_id=self.reservation.id,
+                folio_id=self.folio.id,
+                description="Test stay deposit refund",
+                created_by=self.user.id,
+            )
+            self.db.add(refund)
+            self.db.flush()
+            self.db.add_all([
+                LedgerEntry(transaction_id=refund.id, account="Guest Deposits", direction="debit", amount=refunded, currency="PKR", folio_id=self.folio.id, stay_id=self.stay.id),
+                LedgerEntry(transaction_id=refund.id, account="Cash", direction="credit", amount=refunded, currency="PKR", folio_id=self.folio.id, stay_id=self.stay.id),
+                DepositTransaction(stay_id=self.stay.id, folio_id=self.folio.id, transaction_type="refunded", amount=refunded, payment_method="cash", created_by=self.user.id),
+            ])
+        self.db.commit()
+
+    def test_cancellation_rejects_outstanding_deposit_liability_without_mutations(self):
+        self._post_test_deposit_ledger(Decimal("75.00"))
+        with self.assertRaises(HTTPException) as denied:
+            cancel_stay_room(self.stay.id, None, self.db, self.user)
+        self.assertEqual(denied.exception.status_code, 409)
+        self.assertIn("deposit balance", denied.exception.detail)
+        self.db.refresh(self.stay)
+        self.db.refresh(self.room_a)
+        self.assertEqual(self.stay.status, "reserved")
+        self.assertEqual(self.room_a.status, "reserved")
+        self.assertEqual(self.db.scalars(select(ReservationRoom).where(ReservationRoom.reservation_id == self.reservation.id)).all()[0].room_id, self.room_a.id)
+
+    def test_cancellation_is_allowed_after_deposit_is_fully_refunded(self):
+        self._post_test_deposit_ledger(Decimal("75.00"), refunded=Decimal("75.00"))
+        result = cancel_stay_room(self.stay.id, None, self.db, self.user)
+        self.assertEqual(result["status"], "cancelled")
+        self.assertEqual(self.db.get(Room, self.room_a.id).status, "available")
 
 
 if __name__ == "__main__":
