@@ -698,3 +698,14 @@ class FrontDeskReservationStaySetupTests(unittest.TestCase):
             ], db, ctx["user"])
             ids = [item["id"] for item in result["stays"]]
             self.assertEqual(len(ids), len(set(ids)))
+
+    def test_deposit_on_second_room_is_linked_to_second_stay(self):
+        with Session(engine) as db:
+            ctx = self.make_context(db)
+            result = create_reservation_stays(ctx["reservation"].id, [
+                self.payload(ctx["room"].id),
+                self.payload(ctx["second_room"].id, deposit_required=Decimal("15.00"),
+                             deposit_received=Decimal("5.00")),
+            ], db, ctx["user"])
+            deposit = db.scalar(select(DepositTransaction))
+            self.assertEqual(deposit.stay_id, result["stays"][1]["id"])
