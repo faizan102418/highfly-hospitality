@@ -680,3 +680,12 @@ class FrontDeskReservationStaySetupTests(unittest.TestCase):
             deposit = db.scalar(select(DepositTransaction).where(
                 DepositTransaction.stay_id == result["stays"][0]["id"]))
             self.assertEqual(deposit.folio_id, ctx["folio"].id)
+
+    def test_no_deposit_receipt_creates_no_financial_transaction(self):
+        with Session(engine) as db:
+            ctx = self.make_context(db)
+            create_reservation_stays(ctx["reservation"].id, [
+                self.payload(ctx["room"].id)
+            ], db, ctx["user"])
+            self.assertEqual(db.scalar(select(func.count(FinancialTransaction.id)).where(
+                FinancialTransaction.reservation_id == ctx["reservation"].id)), 0)
