@@ -737,3 +737,11 @@ class FrontDeskReservationStaySetupTests(unittest.TestCase):
                 self.payload(ctx["room"].id, payment_due_policy="at_checkin")
             ], db, ctx["user"])
             self.assertEqual(db.get(Stay, result["stays"][0]["id"]).payment_due_policy, "at_checkin")
+
+    def test_partial_payment_policy_is_persisted(self):
+        with Session(engine) as db:
+            ctx = self.make_context(db)
+            result = create_reservation_stays(ctx["reservation"].id, [
+                self.payload(ctx["room"].id, payment_due_policy="partial")
+            ], db, ctx["user"])
+            self.assertEqual(db.get(Stay, result["stays"][0]["id"]).payment_due_policy, "partial")
