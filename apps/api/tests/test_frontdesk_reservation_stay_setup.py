@@ -619,3 +619,12 @@ class FrontDeskReservationStaySetupTests(unittest.TestCase):
             stay = db.get(Stay, result["stays"][0]["id"])
             self.assertEqual(stay.check_in, ctx["reservation"].check_in)
             self.assertEqual(stay.check_out, ctx["reservation"].check_out)
+
+    def test_created_stay_retains_parent_reservation_id(self):
+        with Session(engine) as db:
+            ctx = self.make_context(db)
+            result = create_reservation_stays(ctx["reservation"].id, [
+                self.payload(ctx["room"].id)
+            ], db, ctx["user"])
+            stay = db.get(Stay, result["stays"][0]["id"])
+            self.assertEqual(stay.reservation_id, ctx["reservation"].id)
