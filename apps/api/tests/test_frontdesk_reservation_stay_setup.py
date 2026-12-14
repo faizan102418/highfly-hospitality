@@ -777,3 +777,11 @@ class FrontDeskReservationStaySetupTests(unittest.TestCase):
             stay = db.get(Stay, result["stays"][0]["id"])
             self.assertEqual(Decimal(stay.discount_amount), Decimal("1.21"))
             self.assertEqual(Decimal(stay.agreed_rate), Decimal("10.84"))
+
+    def test_payment_policy_defaults_to_at_checkout(self):
+        with Session(engine) as db:
+            ctx = self.make_context(db)
+            result = create_reservation_stays(ctx["reservation"].id, [
+                self.payload(ctx["room"].id)
+            ], db, ctx["user"])
+            self.assertEqual(db.get(Stay, result["stays"][0]["id"]).payment_due_policy, "at_checkout")
