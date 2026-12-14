@@ -745,3 +745,13 @@ class FrontDeskReservationStaySetupTests(unittest.TestCase):
                 self.payload(ctx["room"].id, payment_due_policy="partial")
             ], db, ctx["user"])
             self.assertEqual(db.get(Stay, result["stays"][0]["id"]).payment_due_policy, "partial")
+
+    def test_zero_discount_is_persisted_for_undiscounted_stay(self):
+        with Session(engine) as db:
+            ctx = self.make_context(db)
+            result = create_reservation_stays(ctx["reservation"].id, [
+                self.payload(ctx["room"].id, agreed_rate=Decimal("123.45"))
+            ], db, ctx["user"])
+            stay = db.get(Stay, result["stays"][0]["id"])
+            self.assertEqual(Decimal(stay.discount_amount), Decimal("0.00"))
+            self.assertEqual(Decimal(stay.agreed_rate), Decimal("123.45"))
