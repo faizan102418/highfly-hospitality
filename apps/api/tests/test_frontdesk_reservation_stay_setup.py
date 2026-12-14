@@ -795,3 +795,12 @@ class FrontDeskReservationStaySetupTests(unittest.TestCase):
             ], db, ctx["user"])
             self.assertEqual(result["stays"][0]["deposit_required"], "40.00")
             self.assertEqual(result["stays"][0]["deposit_received"], "12.00")
+
+    def test_stay_setup_does_not_change_parent_reservation_status(self):
+        with Session(engine) as db:
+            ctx = self.make_context(db)
+            create_reservation_stays(ctx["reservation"].id, [
+                self.payload(ctx["room"].id)
+            ], db, ctx["user"])
+            db.refresh(ctx["reservation"])
+            self.assertEqual(ctx["reservation"].status, "reserved")
