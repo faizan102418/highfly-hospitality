@@ -785,3 +785,13 @@ class FrontDeskReservationStaySetupTests(unittest.TestCase):
                 self.payload(ctx["room"].id)
             ], db, ctx["user"])
             self.assertEqual(db.get(Stay, result["stays"][0]["id"]).payment_due_policy, "at_checkout")
+
+    def test_response_reports_received_and_required_deposit_amounts(self):
+        with Session(engine) as db:
+            ctx = self.make_context(db)
+            result = create_reservation_stays(ctx["reservation"].id, [
+                self.payload(ctx["room"].id, deposit_required=Decimal("40.00"),
+                             deposit_received=Decimal("12.00"))
+            ], db, ctx["user"])
+            self.assertEqual(result["stays"][0]["deposit_required"], "40.00")
+            self.assertEqual(result["stays"][0]["deposit_received"], "12.00")
