@@ -766,3 +766,14 @@ class FrontDeskReservationStaySetupTests(unittest.TestCase):
             stay = db.get(Stay, result["stays"][0]["id"])
             self.assertEqual(Decimal(stay.discount_amount), Decimal("90.00"))
             self.assertEqual(Decimal(stay.agreed_rate), Decimal("0.00"))
+
+    def test_percentage_discount_uses_half_up_currency_rounding(self):
+        with Session(engine) as db:
+            ctx = self.make_context(db)
+            result = create_reservation_stays(ctx["reservation"].id, [
+                self.payload(ctx["room"].id, agreed_rate=Decimal("12.05"),
+                             discount_percent=Decimal("10.00"))
+            ], db, ctx["user"])
+            stay = db.get(Stay, result["stays"][0]["id"])
+            self.assertEqual(Decimal(stay.discount_amount), Decimal("1.21"))
+            self.assertEqual(Decimal(stay.agreed_rate), Decimal("10.84"))
