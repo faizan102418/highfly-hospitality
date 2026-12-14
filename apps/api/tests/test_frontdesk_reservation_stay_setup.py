@@ -689,3 +689,12 @@ class FrontDeskReservationStaySetupTests(unittest.TestCase):
             ], db, ctx["user"])
             self.assertEqual(db.scalar(select(func.count(FinancialTransaction.id)).where(
                 FinancialTransaction.reservation_id == ctx["reservation"].id)), 0)
+
+    def test_multiple_created_stays_have_distinct_ids(self):
+        with Session(engine) as db:
+            ctx = self.make_context(db)
+            result = create_reservation_stays(ctx["reservation"].id, [
+                self.payload(ctx["room"].id), self.payload(ctx["second_room"].id)
+            ], db, ctx["user"])
+            ids = [item["id"] for item in result["stays"]]
+            self.assertEqual(len(ids), len(set(ids)))
