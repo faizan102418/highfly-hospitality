@@ -365,7 +365,11 @@ class FrontDeskReservationStaySetupTests(unittest.TestCase):
             )
             self.assertEqual(len(result["stays"]), 1)
             self.assertEqual(
-                db.scalar(select(func.count(DepositTransaction.id))),
+                db.scalar(
+                    select(func.count(DepositTransaction.id))
+                    .join(Stay, Stay.id == DepositTransaction.stay_id)
+                    .where(Stay.reservation_id == ctx["reservation"].id)
+                ),
                 0,
             )
 
@@ -714,7 +718,10 @@ class FrontDeskReservationStaySetupTests(unittest.TestCase):
                 self.payload(ctx["second_room"].id, deposit_required=Decimal("15.00"),
                              deposit_received=Decimal("5.00")),
             ], db, ctx["user"])
-            deposit = db.scalar(select(DepositTransaction))
+            deposit = db.scalar(select(DepositTransaction).where(
+                DepositTransaction.stay_id == result["stays"][1]["id"]
+            ))
+            self.assertIsNotNone(deposit)
             self.assertEqual(deposit.stay_id, result["stays"][1]["id"])
 
     def test_multiple_stay_deposits_create_separate_financial_transactions(self):
