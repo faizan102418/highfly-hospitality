@@ -647,3 +647,14 @@ class FrontDeskReservationStaySetupTests(unittest.TestCase):
             ], db, ctx["user"])
             stay = db.get(Stay, result["stays"][0]["id"])
             self.assertEqual(Decimal(stay.deposit_received), Decimal("30.00"))
+
+    def test_card_deposit_method_is_persisted(self):
+        with Session(engine) as db:
+            ctx = self.make_context(db)
+            result = create_reservation_stays(ctx["reservation"].id, [
+                self.payload(ctx["room"].id, deposit_required=Decimal("20.00"),
+                             deposit_received=Decimal("10.00"), deposit_method="card")
+            ], db, ctx["user"])
+            deposit = db.scalar(select(DepositTransaction).where(
+                DepositTransaction.stay_id == result["stays"][0]["id"]))
+            self.assertEqual(deposit.payment_method, "card")
