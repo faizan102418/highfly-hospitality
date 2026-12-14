@@ -628,3 +628,12 @@ class FrontDeskReservationStaySetupTests(unittest.TestCase):
             ], db, ctx["user"])
             stay = db.get(Stay, result["stays"][0]["id"])
             self.assertEqual(stay.reservation_id, ctx["reservation"].id)
+
+    def test_zero_deposit_requirement_is_stored_as_zero(self):
+        with Session(engine) as db:
+            ctx = self.make_context(db)
+            result = create_reservation_stays(ctx["reservation"].id, [
+                self.payload(ctx["room"].id, deposit_required=Decimal("0.00"))
+            ], db, ctx["user"])
+            stay = db.get(Stay, result["stays"][0]["id"])
+            self.assertEqual(Decimal(stay.deposit_required), Decimal("0.00"))
