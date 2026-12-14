@@ -600,3 +600,12 @@ class FrontDeskReservationStaySetupTests(unittest.TestCase):
             ], db, ctx["user"])
             stay = db.get(Stay, result["stays"][0]["id"])
             self.assertEqual(stay.guest_id, ctx["guest"].id)
+
+    def test_stay_notes_are_persisted(self):
+        with Session(engine) as db:
+            ctx = self.make_context(db)
+            result = create_reservation_stays(ctx["reservation"].id, [
+                self.payload(ctx["room"].id, notes="Late arrival; keep key at reception")
+            ], db, ctx["user"])
+            stay = db.get(Stay, result["stays"][0]["id"])
+            self.assertEqual(stay.notes, "Late arrival; keep key at reception")
