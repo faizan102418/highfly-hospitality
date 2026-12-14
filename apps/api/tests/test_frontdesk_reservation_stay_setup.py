@@ -549,8 +549,10 @@ class FrontDeskReservationStaySetupTests(unittest.TestCase):
         )
         for values in invalid:
             with self.subTest(values=values):
+                payload = {"room_id": 1, "agreed_rate": Decimal("100.00")}
+                payload.update(values)
                 with self.assertRaises(ValidationError):
-                    StayCreate(room_id=1, agreed_rate=Decimal("100.00"), **values)
+                    StayCreate(**payload)
 
     def test_payload_rejects_percentage_discount_above_one_hundred(self):
         with self.assertRaises(ValidationError):
