@@ -131,9 +131,25 @@ def calculate_discount(rate: Decimal, percent: Decimal, fixed: Decimal) -> tuple
     return chosen, money(gross - chosen)
 
 
-def audit(db: Session, user_id: int, action: str, entity_type: str, entity_id: int, details: dict) -> None:
+def audit(
+    db: Session,
+    user_id: int,
+    action: str,
+    entity_type: str,
+    entity_id: int,
+    details: dict,
+    property_id: int,
+) -> None:
     import json
-    db.add(AuditLog(user_id=user_id, action=action, entity_type=entity_type, entity_id=str(entity_id), details=json.dumps(details)))
+
+    db.add(AuditLog(
+        property_id=property_id,
+        user_id=user_id,
+        action=action,
+        entity_type=entity_type,
+        entity_id=str(entity_id),
+        details=json.dumps(details),
+    ))
 
 
 def authorized_reservation_or_404(db: Session, reservation_id: int, user_id: int) -> Reservation:
@@ -174,7 +190,7 @@ def create_group(payload: GroupCreate, db: Session = Depends(get_db), user: User
         if primary_guest.property_id != property_.id:
             raise HTTPException(status_code=409, detail="Primary guest belongs to a different property")
     group = BookingGroup(**payload.model_dump(), property_id=property_.id); db.add(group); db.flush()
-    audit(db, user.id, "create", "booking_group", group.id, {"code": group.code, "name": group.name})
+    audit(db, user.id, "create", "booking_group", group.id, {"code": group.code, "name": group.name}, property_.id)
     db.commit(); db.refresh(group)
     return group
 
@@ -211,7 +227,7 @@ def link_reservation_to_group(group_id: int, payload: GroupReservationLink, db: 
     if exists:
         raise HTTPException(status_code=409, detail="Reservation is already linked to this group")
     db.add(GroupReservation(group_id=group_id, reservation_id=payload.reservation_id, role=payload.role, notes=payload.notes))
-    audit(db, user.id, "link", "booking_group", group_id, {"reservation_id": payload.reservation_id, "role": payload.role})
+    audit(db, user.id, "link", "booking_group", group_id, {"reservation_id": payload.reservation_id, "role": payload.role}, group.property_id)
     db.commit()
 
 
@@ -312,7 +328,7 @@ def create_reservation_stays(reservation_id: int, payload: list[StayCreate], db:
                 created_by=user.id,
             )
 
-    audit(db, user.id, "create", "stay", reservation.id, {"reservation_id": reservation.id, "room_ids": room_ids})
+    audit(db, user.id, "create", "stay", reservation.id, {"reservation_id": reservation.id, "room_ids": room_ids}, reservation.property_id)
     db.commit()
     return {"reservation_id": reservation.id, "stays": [{"id": s.id, "room_id": s.room_id, "guest_id": s.guest_id, "agreed_rate": str(s.agreed_rate), "discount_percent": str(s.discount_percent), "discount_amount": str(s.discount_amount), "payment_due_policy": s.payment_due_policy, "deposit_required": str(s.deposit_required), "deposit_received": str(s.deposit_received), "status": s.status} for s in stays]}
 
@@ -336,7 +352,7 @@ def update_stay_discount(stay_id: int, discount_percent: Decimal = 0, discount_a
     stay.discount_percent = discount_percent
     stay.discount_amount = discount
     stay.agreed_rate = net
-    audit(db, user.id, "discount_update", "stay", stay.id, {"discount_percent": str(discount_percent), "discount_amount": str(discount), "net_rate": str(net)})
+    audit(db, user.id, "discount_update", "stay", stay.id, {"discount_percent": str(discount_percent), "discount_amount": str(discount), "net_rate": str(net)}, _reservation.property_id)
     db.commit(); db.refresh(stay)
     return {"stay_id": stay.id, "discount_percent": stay.discount_percent, "discount_amount": stay.discount_amount, "net_rate": stay.agreed_rate}
 
@@ -363,7 +379,7 @@ def create_folio_window(folio_id: int, name: str, payer_type: str = "guest", gue
                 raise HTTPException(status_code=409, detail="Folio window group is not linked to this reservation")
     window = FolioWindow(folio_id=folio_id, name=name.strip(), payer_type=payer_type, guest_id=guest_id, group_id=group_id)
     db.add(window); db.flush()
-    audit(db, user.id, "create", "folio_window", window.id, {"folio_id": folio_id, "payer_type": payer_type, "name": window.name})
+    audit(db, user.id, "create", "folio_window", window.id, {"folio_id": folio_id, "payer_type": payer_type, "name": window.name}, reservation.property_id)
     db.commit(); db.refresh(window)
     return {"id": window.id, "folio_id": window.folio_id, "name": window.name, "payer_type": window.payer_type, "guest_id": window.guest_id, "group_id": window.group_id, "status": window.status}
 
