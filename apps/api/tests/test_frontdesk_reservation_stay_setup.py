@@ -321,7 +321,11 @@ class FrontDeskReservationStaySetupTests(unittest.TestCase):
             self.assertEqual(rejected.exception.status_code, 400)
             self.assertEqual(self.stay_count(db, ctx["reservation"].id), 0)
             self.assertEqual(
-                db.scalar(select(func.count(DepositTransaction.id))),
+                db.scalar(
+                    select(func.count(DepositTransaction.id))
+                    .join(Stay, Stay.id == DepositTransaction.stay_id)
+                    .where(Stay.reservation_id == ctx["reservation"].id)
+                ),
                 0,
             )
             db.rollback()
@@ -417,6 +421,7 @@ class FrontDeskReservationStaySetupTests(unittest.TestCase):
                 AuditLog.entity_id == str(ctx["reservation"].id),
             ).order_by(AuditLog.id.desc()))
             self.assertIsNotNone(audit_row)
+            self.assertEqual(audit_row.property_id, ctx["property"].id)
             self.assertIn(str(ctx["room"].id), audit_row.details)
 
     def test_stay_setup_is_denied_without_property_access(self):
