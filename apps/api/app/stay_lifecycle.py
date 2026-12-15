@@ -285,6 +285,14 @@ def cancel_stay_room(stay_id: int, payload: RoomReplacement | None = None, db: S
             raise HTTPException(status_code=409, detail="Room stay cannot be cancelled after financial charges have been posted")
         if db.scalar(select(Payment.id).where(Payment.folio_id == folio_id).limit(1)):
             raise HTTPException(status_code=409, detail="Room stay cannot be cancelled after payments have been posted")
+    # A room stay with an outstanding guest-deposit liability cannot be
+    # cancelled until the deposit is refunded, transferred, or applied through
+    # the financial workflow. Checking only FolioItem/Payment misses deposits.
+    from .deposit_transfer import stay_deposit_balance
+
+    if stay_deposit_balance(db, stay.id) > 0:
+        raise HTTPException(status_code=409, detail="Room stay cannot be cancelled while an unapplied deposit balance remains")
+
     room_id = stay.room_id
     room = db.get(Room, room_id)
     if room is not None and room.property_id != reservation.property_id:
