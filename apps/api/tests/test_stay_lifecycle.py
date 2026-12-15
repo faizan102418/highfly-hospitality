@@ -595,5 +595,11 @@ class StayLifecycleTests(unittest.TestCase):
         self.assertEqual(result["status"], "cancelled")
         self.assertEqual(self.room_a.status, "dirty")
 
+    def test_cancel_keeps_out_of_order_room_unavailable(self):
+        self.room_a.status = "out_of_order"
+        result = cancel_stay_room(self.stay.id, None, self.db, self.user)
+        self.assertEqual(result["status"], "cancelled")
+        self.assertEqual(self.room_a.status, "out_of_order")
+
 if __name__ == "__main__":
     unittest.main()
