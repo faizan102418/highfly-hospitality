@@ -607,5 +607,12 @@ class StayLifecycleTests(unittest.TestCase):
         self.assertEqual(denied.exception.status_code, 404)
         self.assertEqual(self.stay.room_id, self.room_a.id)
 
+    def test_date_amendment_rejects_single_night_overlap(self):
+        self._add_competing_stay(self.room_a, date(2026, 9, 11), date(2026, 9, 13))
+        with self.assertRaises(HTTPException) as denied:
+            update_stay_dates(self.stay.id, StayDatesUpdate(check_in=date(2026, 9, 8), check_out=date(2026, 9, 12)), self.db, self.user)
+        self.assertEqual(denied.exception.status_code, 409)
+        self.assertEqual(self.stay.check_out, date(2026, 9, 12))
+
 if __name__ == "__main__":
     unittest.main()
