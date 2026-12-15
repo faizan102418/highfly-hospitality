@@ -581,5 +581,13 @@ class StayLifecycleTests(unittest.TestCase):
         result = update_stay_dates(self.stay.id, StayDatesUpdate(check_in=date(2026, 9, 9), check_out=date(2026, 9, 11)), self.db, self.user)
         self.assertEqual(result["check_in"], date(2026, 9, 9))
 
+    def test_checked_in_stay_cannot_change_arrival_date(self):
+        self.stay.status = "checked_in"
+        self.reservation.status = "checked_in"
+        with self.assertRaises(HTTPException) as denied:
+            update_stay_dates(self.stay.id, StayDatesUpdate(check_in=date(2026, 9, 9), check_out=date(2026, 9, 11)), self.db, self.user)
+        self.assertEqual(denied.exception.status_code, 409)
+        self.assertEqual(self.stay.check_in, date(2026, 9, 8))
+
 if __name__ == "__main__":
     unittest.main()
