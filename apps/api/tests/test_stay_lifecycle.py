@@ -601,5 +601,11 @@ class StayLifecycleTests(unittest.TestCase):
         self.assertEqual(result["status"], "cancelled")
         self.assertEqual(self.room_a.status, "out_of_order")
 
+    def test_replacement_rejects_missing_target_room(self):
+        with self.assertRaises(HTTPException) as denied:
+            replace_stay_room(self.stay.id, RoomReplacement(to_room_id=999999), self.db, self.user)
+        self.assertEqual(denied.exception.status_code, 404)
+        self.assertEqual(self.stay.room_id, self.room_a.id)
+
 if __name__ == "__main__":
     unittest.main()
