@@ -589,5 +589,11 @@ class StayLifecycleTests(unittest.TestCase):
         self.assertEqual(denied.exception.status_code, 409)
         self.assertEqual(self.stay.check_in, date(2026, 9, 8))
 
+    def test_cancel_keeps_dirty_room_unavailable(self):
+        self.room_a.status = "dirty"
+        result = cancel_stay_room(self.stay.id, None, self.db, self.user)
+        self.assertEqual(result["status"], "cancelled")
+        self.assertEqual(self.room_a.status, "dirty")
+
 if __name__ == "__main__":
     unittest.main()
