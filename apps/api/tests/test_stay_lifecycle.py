@@ -614,5 +614,11 @@ class StayLifecycleTests(unittest.TestCase):
         self.assertEqual(denied.exception.status_code, 409)
         self.assertEqual(self.stay.check_out, date(2026, 9, 12))
 
+    def test_replacement_preserves_parent_reservation_dates(self):
+        original_dates = (self.reservation.check_in, self.reservation.check_out)
+        replace_stay_room(self.stay.id, RoomReplacement(to_room_id=self.room_b.id), self.db, self.user)
+        self.db.refresh(self.reservation)
+        self.assertEqual((self.reservation.check_in, self.reservation.check_out), original_dates)
+
 if __name__ == "__main__":
     unittest.main()
