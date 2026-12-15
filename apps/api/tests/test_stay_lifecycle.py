@@ -515,5 +515,14 @@ class StayLifecycleTests(unittest.TestCase):
         result = update_stay_dates(self.stay.id, StayDatesUpdate(check_in=date(2026, 9, 8), check_out=date(2026, 9, 12)), self.db, self.user)
         self.assertEqual(result["check_in"], date(2026, 9, 8))
 
+    def test_replacement_rejects_overlapping_target_stay(self):
+        self._add_competing_stay(self.room_b, date(2026, 9, 10), date(2026, 9, 13))
+        with self.assertRaises(HTTPException) as denied:
+            replace_stay_room(self.stay.id, RoomReplacement(to_room_id=self.room_b.id, reason="Conflict test"), self.db, self.user)
+        self.assertEqual(denied.exception.status_code, 409)
+        self.db.refresh(self.stay)
+        self.assertEqual(self.stay.room_id, self.room_a.id)
+        self.assertEqual(self.db.get(Room, self.room_b.id).status, "available")
+
 if __name__ == "__main__":
     unittest.main()
