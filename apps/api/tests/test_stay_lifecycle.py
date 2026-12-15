@@ -575,5 +575,11 @@ class StayLifecycleTests(unittest.TestCase):
         result = update_stay_dates(self.stay.id, StayDatesUpdate(check_in=date(2026, 9, 9), check_out=date(2026, 9, 11)), self.db, self.user)
         self.assertEqual(result["check_in"], date(2026, 9, 9))
 
+    def test_checked_out_stay_does_not_block_date_amendment(self):
+        _reservation, competing = self._add_competing_stay(self.room_a, date(2026, 9, 10), date(2026, 9, 13))
+        competing.status = "checked_out"
+        result = update_stay_dates(self.stay.id, StayDatesUpdate(check_in=date(2026, 9, 9), check_out=date(2026, 9, 11)), self.db, self.user)
+        self.assertEqual(result["check_in"], date(2026, 9, 9))
+
 if __name__ == "__main__":
     unittest.main()
