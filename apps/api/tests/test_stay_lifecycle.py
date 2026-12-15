@@ -556,5 +556,12 @@ class StayLifecycleTests(unittest.TestCase):
         self.assertEqual(self.room_a.status, "available")
         self.assertEqual(self.room_b.status, "reserved")
 
+    def test_replacement_preserves_dirty_source_status(self):
+        self.room_a.status = "dirty"
+        result = replace_stay_room(self.stay.id, RoomReplacement(to_room_id=self.room_b.id), self.db, self.user)
+        self.assertEqual(result["to_room_id"], self.room_b.id)
+        self.assertEqual(self.room_a.status, "dirty")
+        self.assertEqual(self.room_b.status, "reserved")
+
 if __name__ == "__main__":
     unittest.main()
