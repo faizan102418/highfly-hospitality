@@ -497,5 +497,13 @@ class StayLifecycleTests(unittest.TestCase):
         self.assertEqual(self.db.query(DepositTransaction).filter(DepositTransaction.stay_id == self.stay.id).count(), 2)
 
 
+    def test_date_amendment_rejects_overlapping_stay_without_mutation(self):
+        self._add_competing_stay(self.room_a, date(2026, 9, 10), date(2026, 9, 13))
+        with self.assertRaises(HTTPException) as denied:
+            update_stay_dates(self.stay.id, StayDatesUpdate(check_in=date(2026, 9, 9), check_out=date(2026, 9, 11)), self.db, self.user)
+        self.assertEqual(denied.exception.status_code, 409)
+        self.db.refresh(self.stay)
+        self.assertEqual((self.stay.check_in, self.stay.check_out), (date(2026, 9, 8), date(2026, 9, 12)))
+
 if __name__ == "__main__":
     unittest.main()
