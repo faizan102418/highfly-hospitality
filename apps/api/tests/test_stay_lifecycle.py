@@ -563,5 +563,11 @@ class StayLifecycleTests(unittest.TestCase):
         self.assertEqual(self.room_a.status, "dirty")
         self.assertEqual(self.room_b.status, "reserved")
 
+    def test_replacement_rejects_same_room(self):
+        with self.assertRaises(HTTPException) as denied:
+            replace_stay_room(self.stay.id, RoomReplacement(to_room_id=self.room_a.id), self.db, self.user)
+        self.assertEqual(denied.exception.status_code, 400)
+        self.assertEqual(self.stay.room_id, self.room_a.id)
+
 if __name__ == "__main__":
     unittest.main()
