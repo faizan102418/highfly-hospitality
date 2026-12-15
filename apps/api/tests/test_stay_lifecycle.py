@@ -505,5 +505,10 @@ class StayLifecycleTests(unittest.TestCase):
         self.db.refresh(self.stay)
         self.assertEqual((self.stay.check_in, self.stay.check_out), (date(2026, 9, 8), date(2026, 9, 12)))
 
+    def test_date_amendment_allows_checkout_adjacency(self):
+        self._add_competing_stay(self.room_a, date(2026, 9, 12), date(2026, 9, 14))
+        result = update_stay_dates(self.stay.id, StayDatesUpdate(check_in=date(2026, 9, 8), check_out=date(2026, 9, 12)), self.db, self.user)
+        self.assertEqual(result["check_out"], date(2026, 9, 12))
+
 if __name__ == "__main__":
     unittest.main()
