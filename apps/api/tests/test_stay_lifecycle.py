@@ -532,5 +532,13 @@ class StayLifecycleTests(unittest.TestCase):
         self.assertEqual(self.stay.room_id, self.room_a.id)
         self.assertEqual(self.room_b.status, "dirty")
 
+    def test_replacement_rejects_out_of_order_target(self):
+        self.room_b.status = "out_of_order"
+        with self.assertRaises(HTTPException) as denied:
+            replace_stay_room(self.stay.id, RoomReplacement(to_room_id=self.room_b.id), self.db, self.user)
+        self.assertEqual(denied.exception.status_code, 409)
+        self.assertEqual(self.stay.room_id, self.room_a.id)
+        self.assertEqual(self.room_b.status, "out_of_order")
+
 if __name__ == "__main__":
     unittest.main()
