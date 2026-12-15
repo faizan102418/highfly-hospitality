@@ -81,6 +81,29 @@ class StayLifecycleTests(unittest.TestCase):
         self.db.rollback()
         self.db.close()
 
+    def _add_competing_stay(self, room, check_in, check_out):
+        reservation = Reservation(
+            property_id=self.property.id,
+            guest_id=self.guest.id,
+            check_in=check_in,
+            check_out=check_out,
+            status="reserved",
+        )
+        self.db.add(reservation)
+        self.db.flush()
+        stay = Stay(
+            reservation_id=reservation.id,
+            room_id=room.id,
+            guest_id=self.guest.id,
+            status="reserved",
+            check_in=check_in,
+            check_out=check_out,
+            agreed_rate=Decimal("100.00"),
+        )
+        self.db.add(stay)
+        self.db.flush()
+        return reservation, stay
+
     def test_room_replacement_updates_stay_and_reservation_link(self):
         result = replace_stay_room(self.stay.id, RoomReplacement(to_room_id=self.room_b.id, reason="Guest requested alternate room"), self.db, self.user)
         self.assertEqual(result["to_room_id"], self.room_b.id)
