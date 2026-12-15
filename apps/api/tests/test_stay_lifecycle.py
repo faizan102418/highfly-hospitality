@@ -548,5 +548,13 @@ class StayLifecycleTests(unittest.TestCase):
         self.assertEqual(self.stay.room_id, self.room_a.id)
         self.assertEqual(self.room_b.status, "occupied")
 
+    def test_replacement_allows_nonoverlapping_reserved_target(self):
+        self._add_competing_stay(self.room_b, date(2026, 9, 12), date(2026, 9, 14))
+        result = replace_stay_room(self.stay.id, RoomReplacement(to_room_id=self.room_b.id, reason="Adjacent booking"), self.db, self.user)
+        self.assertEqual(result["to_room_id"], self.room_b.id)
+        self.assertEqual(self.stay.room_id, self.room_b.id)
+        self.assertEqual(self.room_a.status, "available")
+        self.assertEqual(self.room_b.status, "reserved")
+
 if __name__ == "__main__":
     unittest.main()
