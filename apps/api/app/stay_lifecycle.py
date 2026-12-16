@@ -122,6 +122,21 @@ def audit(db: Session, user_id: int, action: str, entity_type: str, entity_id: i
     db.add(AuditLog(property_id=property_id, user_id=user_id, action=action, entity_type=entity_type, entity_id=str(entity_id), details=json.dumps(details)))
 
 
+def lock_room_rows(db: Session, room_ids: list[int]) -> dict[int, Room]:
+    """Serialize stay amendments with every workflow that books these rooms."""
+    ids = sorted(set(room_ids))
+    if not ids:
+        return {}
+    rows = db.scalars(
+        select(Room)
+        .where(Room.id.in_(ids))
+        .order_by(Room.id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    ).all()
+    return {room.id: room for room in rows}
+
+
 def room_conflict(db: Session, room_id: int, check_in: date, check_out: date, exclude_stay_id: int | None = None) -> bool:
     stmt = (
         select(Stay.id)
@@ -176,6 +191,9 @@ def update_stay_dates(stay_id: int, payload: StayDatesUpdate, db: Session = Depe
         raise HTTPException(status_code=400, detail="Room stay dates must be within reservation dates")
     if stay.status == "checked_in" and payload.check_in != stay.check_in:
         raise HTTPException(status_code=409, detail="Check-in date cannot change after arrival")
+    locked_rooms = lock_room_rows(db, [stay.room_id])
+    if stay.room_id not in locked_rooms:
+        raise HTTPException(status_code=409, detail="Assigned room no longer exists")
     if room_conflict(db, stay.room_id, payload.check_in, payload.check_out, stay.id):
         raise HTTPException(status_code=409, detail="Room is reserved or occupied for part of the selected dates")
     old = {"check_in": str(stay.check_in), "check_out": str(stay.check_out)}
@@ -247,8 +265,9 @@ def replace_stay_room(stay_id: int, payload: RoomReplacement, db: Session = Depe
     stay, reservation = authorized_stay(db, stay_id, user.id)
     if stay.status != "reserved":
         raise HTTPException(status_code=409, detail="Reserved stays can be replaced; checked-in stays must use room move")
-    source = db.get(Room, stay.room_id)
-    target = db.get(Room, payload.to_room_id)
+    locked_rooms = lock_room_rows(db, [stay.room_id, payload.to_room_id])
+    source = locked_rooms.get(stay.room_id)
+    target = locked_rooms.get(payload.to_room_id)
     if not source or not target:
         raise HTTPException(status_code=404, detail="Source or destination room not found")
     if source.property_id != reservation.property_id or target.property_id != reservation.property_id:
@@ -294,7 +313,7 @@ def cancel_stay_room(stay_id: int, payload: RoomReplacement | None = None, db: S
         raise HTTPException(status_code=409, detail="Room stay cannot be cancelled while an unapplied deposit balance remains")
 
     room_id = stay.room_id
-    room = db.get(Room, room_id)
+    room = lock_room_rows(db, [room_id]).get(room_id)
     if room is not None and room.property_id != reservation.property_id:
         raise HTTPException(status_code=409, detail="Stay room belongs to a different property")
     stay.status = "cancelled"

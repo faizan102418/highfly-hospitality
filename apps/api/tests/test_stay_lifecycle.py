@@ -81,6 +81,29 @@ class StayLifecycleTests(unittest.TestCase):
         self.db.rollback()
         self.db.close()
 
+    def _add_competing_stay(self, room, check_in, check_out):
+        reservation = Reservation(
+            property_id=self.property.id,
+            guest_id=self.guest.id,
+            check_in=check_in,
+            check_out=check_out,
+            status="reserved",
+        )
+        self.db.add(reservation)
+        self.db.flush()
+        stay = Stay(
+            reservation_id=reservation.id,
+            room_id=room.id,
+            guest_id=self.guest.id,
+            status="reserved",
+            check_in=check_in,
+            check_out=check_out,
+            agreed_rate=Decimal("100.00"),
+        )
+        self.db.add(stay)
+        self.db.flush()
+        return reservation, stay
+
     def test_room_replacement_updates_stay_and_reservation_link(self):
         result = replace_stay_room(self.stay.id, RoomReplacement(to_room_id=self.room_b.id, reason="Guest requested alternate room"), self.db, self.user)
         self.assertEqual(result["to_room_id"], self.room_b.id)
@@ -473,6 +496,129 @@ class StayLifecycleTests(unittest.TestCase):
         self.assertEqual(self.db.get(Room, self.room_a.id).status, "available")
         self.assertEqual(self.db.query(DepositTransaction).filter(DepositTransaction.stay_id == self.stay.id).count(), 2)
 
+
+    def test_date_amendment_rejects_overlapping_stay_without_mutation(self):
+        self._add_competing_stay(self.room_a, date(2026, 9, 10), date(2026, 9, 13))
+        with self.assertRaises(HTTPException) as denied:
+            update_stay_dates(self.stay.id, StayDatesUpdate(check_in=date(2026, 9, 9), check_out=date(2026, 9, 11)), self.db, self.user)
+        self.assertEqual(denied.exception.status_code, 409)
+        self.db.refresh(self.stay)
+        self.assertEqual((self.stay.check_in, self.stay.check_out), (date(2026, 9, 8), date(2026, 9, 12)))
+
+    def test_date_amendment_allows_checkout_adjacency(self):
+        self._add_competing_stay(self.room_a, date(2026, 9, 12), date(2026, 9, 14))
+        result = update_stay_dates(self.stay.id, StayDatesUpdate(check_in=date(2026, 9, 8), check_out=date(2026, 9, 12)), self.db, self.user)
+        self.assertEqual(result["check_out"], date(2026, 9, 12))
+
+    def test_date_amendment_allows_checkin_adjacency(self):
+        self._add_competing_stay(self.room_a, date(2026, 9, 6), date(2026, 9, 8))
+        result = update_stay_dates(self.stay.id, StayDatesUpdate(check_in=date(2026, 9, 8), check_out=date(2026, 9, 12)), self.db, self.user)
+        self.assertEqual(result["check_in"], date(2026, 9, 8))
+
+    def test_replacement_rejects_overlapping_target_stay(self):
+        self._add_competing_stay(self.room_b, date(2026, 9, 10), date(2026, 9, 13))
+        with self.assertRaises(HTTPException) as denied:
+            replace_stay_room(self.stay.id, RoomReplacement(to_room_id=self.room_b.id, reason="Conflict test"), self.db, self.user)
+        self.assertEqual(denied.exception.status_code, 409)
+        self.db.refresh(self.stay)
+        self.assertEqual(self.stay.room_id, self.room_a.id)
+        self.assertEqual(self.db.get(Room, self.room_b.id).status, "available")
+
+    def test_replacement_rejects_dirty_target(self):
+        self.room_b.status = "dirty"
+        with self.assertRaises(HTTPException) as denied:
+            replace_stay_room(self.stay.id, RoomReplacement(to_room_id=self.room_b.id), self.db, self.user)
+        self.assertEqual(denied.exception.status_code, 409)
+        self.assertEqual(self.stay.room_id, self.room_a.id)
+        self.assertEqual(self.room_b.status, "dirty")
+
+    def test_replacement_rejects_out_of_order_target(self):
+        self.room_b.status = "out_of_order"
+        with self.assertRaises(HTTPException) as denied:
+            replace_stay_room(self.stay.id, RoomReplacement(to_room_id=self.room_b.id), self.db, self.user)
+        self.assertEqual(denied.exception.status_code, 409)
+        self.assertEqual(self.stay.room_id, self.room_a.id)
+        self.assertEqual(self.room_b.status, "out_of_order")
+
+    def test_replacement_rejects_occupied_target(self):
+        self.room_b.status = "occupied"
+        with self.assertRaises(HTTPException) as denied:
+            replace_stay_room(self.stay.id, RoomReplacement(to_room_id=self.room_b.id), self.db, self.user)
+        self.assertEqual(denied.exception.status_code, 409)
+        self.assertEqual(self.stay.room_id, self.room_a.id)
+        self.assertEqual(self.room_b.status, "occupied")
+
+    def test_replacement_allows_nonoverlapping_reserved_target(self):
+        self._add_competing_stay(self.room_b, date(2026, 9, 12), date(2026, 9, 14))
+        result = replace_stay_room(self.stay.id, RoomReplacement(to_room_id=self.room_b.id, reason="Adjacent booking"), self.db, self.user)
+        self.assertEqual(result["to_room_id"], self.room_b.id)
+        self.assertEqual(self.stay.room_id, self.room_b.id)
+        self.assertEqual(self.room_a.status, "available")
+        self.assertEqual(self.room_b.status, "reserved")
+
+    def test_replacement_preserves_dirty_source_status(self):
+        self.room_a.status = "dirty"
+        result = replace_stay_room(self.stay.id, RoomReplacement(to_room_id=self.room_b.id), self.db, self.user)
+        self.assertEqual(result["to_room_id"], self.room_b.id)
+        self.assertEqual(self.room_a.status, "dirty")
+        self.assertEqual(self.room_b.status, "reserved")
+
+    def test_replacement_rejects_same_room(self):
+        with self.assertRaises(HTTPException) as denied:
+            replace_stay_room(self.stay.id, RoomReplacement(to_room_id=self.room_a.id), self.db, self.user)
+        self.assertEqual(denied.exception.status_code, 400)
+        self.assertEqual(self.stay.room_id, self.room_a.id)
+
+    def test_cancelled_stay_does_not_block_date_amendment(self):
+        _reservation, competing = self._add_competing_stay(self.room_a, date(2026, 9, 10), date(2026, 9, 13))
+        competing.status = "cancelled"
+        result = update_stay_dates(self.stay.id, StayDatesUpdate(check_in=date(2026, 9, 9), check_out=date(2026, 9, 11)), self.db, self.user)
+        self.assertEqual(result["check_in"], date(2026, 9, 9))
+
+    def test_checked_out_stay_does_not_block_date_amendment(self):
+        _reservation, competing = self._add_competing_stay(self.room_a, date(2026, 9, 10), date(2026, 9, 13))
+        competing.status = "checked_out"
+        result = update_stay_dates(self.stay.id, StayDatesUpdate(check_in=date(2026, 9, 9), check_out=date(2026, 9, 11)), self.db, self.user)
+        self.assertEqual(result["check_in"], date(2026, 9, 9))
+
+    def test_checked_in_stay_cannot_change_arrival_date(self):
+        self.stay.status = "checked_in"
+        self.reservation.status = "checked_in"
+        with self.assertRaises(HTTPException) as denied:
+            update_stay_dates(self.stay.id, StayDatesUpdate(check_in=date(2026, 9, 9), check_out=date(2026, 9, 11)), self.db, self.user)
+        self.assertEqual(denied.exception.status_code, 409)
+        self.assertEqual(self.stay.check_in, date(2026, 9, 8))
+
+    def test_cancel_keeps_dirty_room_unavailable(self):
+        self.room_a.status = "dirty"
+        result = cancel_stay_room(self.stay.id, None, self.db, self.user)
+        self.assertEqual(result["status"], "cancelled")
+        self.assertEqual(self.room_a.status, "dirty")
+
+    def test_cancel_keeps_out_of_order_room_unavailable(self):
+        self.room_a.status = "out_of_order"
+        result = cancel_stay_room(self.stay.id, None, self.db, self.user)
+        self.assertEqual(result["status"], "cancelled")
+        self.assertEqual(self.room_a.status, "out_of_order")
+
+    def test_replacement_rejects_missing_target_room(self):
+        with self.assertRaises(HTTPException) as denied:
+            replace_stay_room(self.stay.id, RoomReplacement(to_room_id=999999), self.db, self.user)
+        self.assertEqual(denied.exception.status_code, 404)
+        self.assertEqual(self.stay.room_id, self.room_a.id)
+
+    def test_date_amendment_rejects_single_night_overlap(self):
+        self._add_competing_stay(self.room_a, date(2026, 9, 11), date(2026, 9, 13))
+        with self.assertRaises(HTTPException) as denied:
+            update_stay_dates(self.stay.id, StayDatesUpdate(check_in=date(2026, 9, 8), check_out=date(2026, 9, 12)), self.db, self.user)
+        self.assertEqual(denied.exception.status_code, 409)
+        self.assertEqual(self.stay.check_out, date(2026, 9, 12))
+
+    def test_replacement_preserves_parent_reservation_dates(self):
+        original_dates = (self.reservation.check_in, self.reservation.check_out)
+        replace_stay_room(self.stay.id, RoomReplacement(to_room_id=self.room_b.id), self.db, self.user)
+        self.db.refresh(self.reservation)
+        self.assertEqual((self.reservation.check_in, self.reservation.check_out), original_dates)
 
 if __name__ == "__main__":
     unittest.main()

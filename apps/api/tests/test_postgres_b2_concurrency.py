@@ -18,7 +18,8 @@ from app.financial_models import PaymentRefund
 from app.ledger import post_transaction
 from app.models import BusinessDateState, DepositTransaction, FinancialTransaction, Folio, Guest, LedgerEntry, Payment, Reservation, ReservationRoom, Role, Room, RoomType, User
 from app.pms_core import Stay  # noqa: F401
-from tenant_test_support import ensure_test_property
+from app.stay_lifecycle import RoomReplacement, replace_stay_room
+from tenant_test_support import ensure_test_property, ensure_test_property_access
 
 
 class PostgreSQLB2ConcurrencyTests(unittest.TestCase):
@@ -134,6 +135,71 @@ class PostgreSQLB2ConcurrencyTests(unittest.TestCase):
                     return ("error", type(exc).__name__, str(exc))
         with ThreadPoolExecutor(max_workers=2) as pool:
             return list(pool.map(run, (fn1, fn2)))
+
+    def test_concurrent_stay_replacements_cannot_claim_the_same_room(self):
+        suffix = uuid4().hex[:10]
+        check_in = date.today() + timedelta(days=30)
+        check_out = check_in + timedelta(days=2)
+        with Session(engine) as db:
+            property_ = ensure_test_property(db)
+            role = db.scalar(select(Role).where(Role.name == "admin"))
+            if role is None:
+                role = Role(name="admin")
+                db.add(role)
+                db.flush()
+            user = User(username=f"room-lock-{suffix}", password_hash="test", role_id=role.id)
+            guest_a = Guest(property_id=property_.id, full_name=f"Room Lock A {suffix}")
+            guest_b = Guest(property_id=property_.id, full_name=f"Room Lock B {suffix}")
+            room_type = RoomType(property_id=property_.id, name=f"Room Lock Type {suffix}", base_rate=100)
+            db.add_all([user, guest_a, guest_b, room_type])
+            db.flush()
+            ensure_test_property_access(db, user.id, property_.id)
+            source_a = Room(property_id=property_.id, number=f"LA{suffix[:6]}", room_type_id=room_type.id, status="reserved")
+            source_b = Room(property_id=property_.id, number=f"LB{suffix[:6]}", room_type_id=room_type.id, status="reserved")
+            target = Room(property_id=property_.id, number=f"LT{suffix[:6]}", room_type_id=room_type.id, status="available")
+            db.add_all([source_a, source_b, target])
+            db.flush()
+            reservation_a = Reservation(property_id=property_.id, guest_id=guest_a.id, check_in=check_in, check_out=check_out, status="reserved")
+            reservation_b = Reservation(property_id=property_.id, guest_id=guest_b.id, check_in=check_in, check_out=check_out, status="reserved")
+            db.add_all([reservation_a, reservation_b])
+            db.flush()
+            stay_a = Stay(reservation_id=reservation_a.id, room_id=source_a.id, guest_id=guest_a.id, status="reserved", check_in=check_in, check_out=check_out, agreed_rate=Decimal("100.00"))
+            stay_b = Stay(reservation_id=reservation_b.id, room_id=source_b.id, guest_id=guest_b.id, status="reserved", check_in=check_in, check_out=check_out, agreed_rate=Decimal("100.00"))
+            db.add_all([stay_a, stay_b])
+            db.flush()
+            db.add_all([
+                ReservationRoom(reservation_id=reservation_a.id, room_id=source_a.id),
+                ReservationRoom(reservation_id=reservation_b.id, room_id=source_b.id),
+            ])
+            db.commit()
+            user_id, stay_ids, target_id = user.id, [stay_a.id, stay_b.id], target.id
+
+        barrier = Barrier(2)
+        def replace(stay_id):
+            with Session(engine) as db:
+                barrier.wait(timeout=20)
+                try:
+                    result = replace_stay_room(stay_id, RoomReplacement(to_room_id=target_id, reason="Concurrent room-lock test"), db, db.get(User, user_id))
+                    return ("ok", result["stay_id"])
+                except HTTPException as exc:
+                    db.rollback()
+                    return ("rejected", exc.status_code)
+                except Exception as exc:
+                    db.rollback()
+                    return ("error", type(exc).__name__, str(exc))
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            results = list(pool.map(replace, stay_ids))
+
+        self.assertEqual(sum(result[0] == "ok" for result in results), 1, repr(results))
+        self.assertEqual(sum(result[0] == "rejected" and result[1] == 409 for result in results), 1, repr(results))
+        self.assertFalse(any(result[0] == "error" for result in results), repr(results))
+        with Session(engine) as db:
+            assigned = db.scalars(select(Stay.id).where(Stay.room_id == target_id, Stay.status == "reserved")).all()
+            links = db.scalars(select(ReservationRoom.reservation_id).where(ReservationRoom.room_id == target_id)).all()
+            self.assertEqual(len(assigned), 1)
+            self.assertEqual(len(links), 1)
+            self.assertEqual(db.get(Room, target_id).status, "reserved")
 
     def test_concurrent_payments_are_serialized(self):
         f = self._fixture(charge_amount=160, deposit_amount=0)
