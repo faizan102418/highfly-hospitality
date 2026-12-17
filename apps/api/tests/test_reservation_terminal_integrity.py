@@ -177,6 +177,28 @@ class ReservationTerminalEndpointTests(unittest.TestCase):
         self.assertEqual(self.db.get(Reservation, self.reservation.id).status, "checked_in")
         self.assertEqual(self.db.get(Room, self.room.id).status, "reserved")
 
+    def test_cancel_handles_reservation_without_room_assignments(self):
+        self.db.query(ReservationRoom).filter(
+            ReservationRoom.reservation_id == self.reservation.id
+        ).delete()
+        self.db.commit()
+        with patch("app.reservation_workflows.ensure_no_outstanding_reservation_deposits") as guard:
+            result = cancel_reservation(self.reservation.id, None, self.db, self.user)
+        guard.assert_called_once_with(self.db, self.reservation.id)
+        self.assertEqual(result["status"], "cancelled")
+        self.assertEqual(result["room_ids"], [])
+
+    def test_no_show_handles_reservation_without_room_assignments(self):
+        self.db.query(ReservationRoom).filter(
+            ReservationRoom.reservation_id == self.reservation.id
+        ).delete()
+        self.db.commit()
+        with patch("app.reservation_workflows.ensure_no_outstanding_reservation_deposits") as guard:
+            result = mark_no_show(self.reservation.id, None, self.db, self.user)
+        guard.assert_called_once_with(self.db, self.reservation.id)
+        self.assertEqual(result["status"], "no_show")
+        self.assertEqual(result["room_ids"], [])
+
     def test_cancel_does_not_mark_dirty_room_available(self):
         self.room.status = "dirty"
         self.db.commit()
