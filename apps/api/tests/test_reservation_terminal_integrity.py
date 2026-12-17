@@ -22,8 +22,9 @@ from app.reservation_workflows import (
     ensure_no_outstanding_reservation_deposits,
     mark_no_show,
     lock_rooms,
+    locked_authorized_reservation_or_404,
 )
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, update
 from sqlalchemy.orm import Session
 from tenant_test_support import ensure_test_property, ensure_test_property_access
 from datetime import date, timedelta
@@ -233,6 +234,20 @@ class ReservationTerminalEndpointTests(unittest.TestCase):
         ))
         self.db.commit()
         ensure_no_outstanding_reservation_deposits(self.db, self.reservation.id)
+
+    def test_reservation_lock_helper_refreshes_stale_identity_map_state(self):
+        original = self.reservation.notes
+        self.db.execute(
+            update(Reservation)
+            .where(Reservation.id == self.reservation.id)
+            .values(notes="updated by concurrent transaction")
+            .execution_options(synchronize_session=False)
+        )
+        locked = locked_authorized_reservation_or_404(
+            self.db, self.reservation.id, self.user.id
+        )
+        self.assertEqual(locked.notes, "updated by concurrent transaction")
+        self.assertNotEqual(locked.notes, original)
 
     def test_deposit_mutation_lock_helper_returns_authorized_stay(self):
         locked = lock_stay_for_deposit_mutation(self.db, self.stay.id, self.user.id)
