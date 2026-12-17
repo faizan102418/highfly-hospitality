@@ -297,6 +297,20 @@ class ReservationTerminalEndpointTests(unittest.TestCase):
         self.assertEqual(result["status"], "no_show")
         self.assertEqual(result["room_ids"], [])
 
+    def test_cancel_preserves_out_of_order_room_state(self):
+        self.room.status = "out_of_order"
+        self.db.commit()
+        with patch("app.reservation_workflows.ensure_no_outstanding_reservation_deposits"):
+            cancel_reservation(self.reservation.id, None, self.db, self.user)
+        self.assertEqual(self.db.get(Room, self.room.id).status, "out_of_order")
+
+    def test_no_show_preserves_occupied_room_state(self):
+        self.room.status = "occupied"
+        self.db.commit()
+        with patch("app.reservation_workflows.ensure_no_outstanding_reservation_deposits"):
+            mark_no_show(self.reservation.id, None, self.db, self.user)
+        self.assertEqual(self.db.get(Room, self.room.id).status, "occupied")
+
     def test_cancel_does_not_mark_dirty_room_available(self):
         self.room.status = "dirty"
         self.db.commit()
