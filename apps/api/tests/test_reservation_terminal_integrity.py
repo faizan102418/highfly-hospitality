@@ -21,6 +21,7 @@ from app.reservation_workflows import (
     cancel_reservation,
     ensure_no_outstanding_reservation_deposits,
     mark_no_show,
+    lock_rooms,
 )
 from sqlalchemy import create_engine
 from sqlalchemy.orm import Session
@@ -33,6 +34,19 @@ class ReservationTerminalDepositGuardTests(unittest.TestCase):
         db = MagicMock()
         db.scalars.return_value.all.return_value = [SimpleNamespace(id=stay_id) for stay_id in stay_ids]
         return db
+
+    def test_room_lock_helper_sorts_deduplicates_and_refreshes_rows(self):
+        db = MagicMock()
+        db.scalars.return_value.all.return_value = [
+            SimpleNamespace(id=2),
+            SimpleNamespace(id=5),
+        ]
+        locked = lock_rooms(db, [5, 2, 5])
+        self.assertEqual(set(locked), {2, 5})
+        statement = db.scalars.call_args.args[0]
+        self.assertEqual(statement.get_execution_options().get("populate_existing"), True)
+        self.assertIsNotNone(statement._for_update_arg)
+        self.assertEqual(sorted(statement.compile().params.values())[0:2], [2, 5])
 
     def test_reservation_without_stays_can_be_terminated(self):
         db = self.make_db([])
