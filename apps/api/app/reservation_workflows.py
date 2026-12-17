@@ -131,7 +131,13 @@ def lock_rooms(db: Session, room_ids: list[int]) -> dict[int, Room]:
     ids = sorted(set(room_ids))
     if not ids:
         return {}
-    rows = db.scalars(select(Room).where(Room.id.in_(ids)).order_by(Room.id).with_for_update()).all()
+    rows = db.scalars(
+        select(Room)
+        .where(Room.id.in_(ids))
+        .order_by(Room.id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    ).all()
     return {room.id: room for room in rows}
 
 
@@ -173,10 +179,16 @@ def ensure_no_outstanding_reservation_deposits(db: Session, reservation_id: int)
     """Do not terminate a reservation while it still holds guest deposit liability."""
     from .deposit_transfer import stay_deposit_balance
 
-    stay_ids = db.scalars(select(Stay.id).where(Stay.reservation_id == reservation_id)).all()
+    stays = db.scalars(
+        select(Stay)
+        .where(Stay.reservation_id == reservation_id)
+        .order_by(Stay.id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    ).all()
     outstanding = [
-        (stay_id, stay_deposit_balance(db, stay_id))
-        for stay_id in stay_ids
+        (stay.id, stay_deposit_balance(db, stay.id))
+        for stay in stays
     ]
     outstanding = [(stay_id, balance) for stay_id, balance in outstanding if balance > 0]
     if outstanding:
