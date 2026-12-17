@@ -212,6 +212,24 @@ class ReservationTerminalEndpointTests(unittest.TestCase):
         self.assertEqual(self.db.get(Reservation, self.reservation.id).status, "checked_in")
         self.assertEqual(self.db.get(Room, self.room.id).status, "reserved")
 
+    def test_repeated_cancellation_does_not_run_financial_guard_twice(self):
+        with patch("app.reservation_workflows.ensure_no_outstanding_reservation_deposits") as guard:
+            cancel_reservation(self.reservation.id, None, self.db, self.user)
+            with self.assertRaises(HTTPException) as rejected:
+                cancel_reservation(self.reservation.id, None, self.db, self.user)
+        self.assertEqual(rejected.exception.status_code, 409)
+        guard.assert_called_once_with(self.db, self.reservation.id)
+        self.assertEqual(self.db.get(Reservation, self.reservation.id).status, "cancelled")
+
+    def test_cancelled_reservation_cannot_later_be_marked_no_show(self):
+        with patch("app.reservation_workflows.ensure_no_outstanding_reservation_deposits") as guard:
+            cancel_reservation(self.reservation.id, None, self.db, self.user)
+            with self.assertRaises(HTTPException) as rejected:
+                mark_no_show(self.reservation.id, None, self.db, self.user)
+        self.assertEqual(rejected.exception.status_code, 409)
+        guard.assert_called_once()
+        self.assertEqual(self.db.get(Reservation, self.reservation.id).status, "cancelled")
+
     def test_cancel_handles_reservation_without_room_assignments(self):
         self.db.query(ReservationRoom).filter(
             ReservationRoom.reservation_id == self.reservation.id
