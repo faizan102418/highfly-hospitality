@@ -155,6 +155,38 @@ def authorized_reservation_or_404(db: Session, reservation_id: int, user_id: int
     return reservation
 
 
+def locked_authorized_reservation_or_404(db: Session, reservation_id: int, user_id: int) -> Reservation:
+    """Serialize reservation lifecycle mutations and refresh the locked row."""
+    reservation = db.scalar(
+        select(Reservation)
+        .where(Reservation.id == reservation_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    if reservation is None:
+        raise HTTPException(status_code=404, detail="Reservation not found")
+    resolve_authorized_property(db, user_id, reservation.property_id)
+    return reservation
+
+
+def ensure_no_outstanding_reservation_deposits(db: Session, reservation_id: int) -> None:
+    """Do not terminate a reservation while it still holds guest deposit liability."""
+    from .deposit_transfer import stay_deposit_balance
+
+    stay_ids = db.scalars(select(Stay.id).where(Stay.reservation_id == reservation_id)).all()
+    outstanding = [
+        (stay_id, stay_deposit_balance(db, stay_id))
+        for stay_id in stay_ids
+    ]
+    outstanding = [(stay_id, balance) for stay_id, balance in outstanding if balance > 0]
+    if outstanding:
+        total = money(sum((balance for _, balance in outstanding), Decimal("0.00")))
+        raise HTTPException(
+            status_code=409,
+            detail=f"Reservation cannot be cancelled while unapplied guest deposits remain ({total})",
+        )
+
+
 def ensure_stay_children(db: Session, stay: Stay, guest_id: int | None = None) -> None:
     occupant_id = guest_id or stay.guest_id
     if occupant_id and not db.scalar(select(StayOccupant.id).where(StayOccupant.stay_id == stay.id)):
@@ -279,7 +311,7 @@ def create_reservation_workflow(payload: ReservationWorkflowCreate, db: Session 
 
 @router.patch("/reservations/{reservation_id}")
 def update_reservation(reservation_id: int, payload: ReservationUpdate, db: Session = Depends(get_db), user: User = Depends(require_roles("admin", "reception"))):
-    reservation = authorized_reservation_or_404(db, reservation_id, user.id)
+    reservation = locked_authorized_reservation_or_404(db, reservation_id, user.id)
     if reservation.status not in ACTIVE_STATUSES: raise HTTPException(status_code=409, detail="Only active reservations can be modified")
     check_in = payload.check_in or reservation.check_in; check_out = payload.check_out or reservation.check_out
     if check_out <= check_in: raise HTTPException(status_code=400, detail="Check-out must be after check-in")
@@ -341,13 +373,13 @@ def update_reservation(reservation_id: int, payload: ReservationUpdate, db: Sess
 
 @router.put("/reservations/{reservation_id}/rooms")
 def replace_reservation_rooms(reservation_id: int, payload: RoomAssignmentsUpdate, db: Session = Depends(get_db), user: User = Depends(require_roles("admin", "reception"))):
-    reservation = authorized_reservation_or_404(db, reservation_id, user.id)
+    reservation = locked_authorized_reservation_or_404(db, reservation_id, user.id)
     if reservation.status != "reserved": raise HTTPException(status_code=409, detail="Room allocation can only be changed before check-in")
     old_ids = reservation_rooms(db, reservation_id)
     validate_reservation_room_properties(db, reservation, old_ids)
     if len(payload.room_ids) != len(set(payload.room_ids)): raise HTTPException(status_code=400, detail="Duplicate room IDs are not allowed")
-    locked_rooms = lock_rooms(db, payload.room_ids)
-    if len(locked_rooms) != len(payload.room_ids): raise HTTPException(status_code=400, detail="One or more rooms do not exist")
+    locked_rooms = lock_rooms(db, old_ids + payload.room_ids)
+    if len(locked_rooms) != len(set(old_ids + payload.room_ids)): raise HTTPException(status_code=400, detail="One or more rooms do not exist")
     rooms = [locked_rooms[room_id] for room_id in payload.room_ids]
     if any(room.property_id != reservation.property_id for room in rooms):
         raise HTTPException(status_code=409, detail="All rooms must belong to the reservation property")
@@ -366,7 +398,7 @@ def replace_reservation_rooms(reservation_id: int, payload: RoomAssignmentsUpdat
 
 @router.post("/reservations/{reservation_id}/extend")
 def extend_stay(reservation_id: int, payload: ExtendStay, db: Session = Depends(get_db), user: User = Depends(require_roles("admin", "reception"))):
-    reservation = authorized_reservation_or_404(db, reservation_id, user.id)
+    reservation = locked_authorized_reservation_or_404(db, reservation_id, user.id)
     if reservation.status != "checked_in": raise HTTPException(status_code=409, detail="Only an in-house stay can be extended")
     if payload.new_check_out <= reservation.check_in or payload.new_check_out <= date.today(): raise HTTPException(status_code=400, detail="New check-out date is invalid")
     if payload.new_check_out <= reservation.check_out: raise HTTPException(status_code=400, detail="Use a later date to extend the stay")
@@ -393,29 +425,37 @@ def extend_stay(reservation_id: int, payload: ExtendStay, db: Session = Depends(
 
 @router.post("/reservations/{reservation_id}/cancel")
 def cancel_reservation(reservation_id: int, payload: ActionReason | None = None, db: Session = Depends(get_db), user: User = Depends(require_roles("admin", "reception"))):
-    reservation = authorized_reservation_or_404(db, reservation_id, user.id)
+    reservation = locked_authorized_reservation_or_404(db, reservation_id, user.id)
     if reservation.status not in CANCELLABLE_STATUSES: raise HTTPException(status_code=409, detail="Only reservations awaiting check-in can be cancelled")
     room_ids = reservation_rooms(db, reservation_id)
     validate_reservation_room_properties(db, reservation, room_ids)
+    locked_rooms = lock_rooms(db, room_ids)
+    if len(locked_rooms) != len(set(room_ids)):
+        raise HTTPException(status_code=409, detail="One or more assigned rooms no longer exist")
+    ensure_no_outstanding_reservation_deposits(db, reservation_id)
     reservation.status = "cancelled"
     for room_id in room_ids:
-        room = db.get(Room, room_id)
-        if room and room.status == "reserved": room.status = "available"
+        room = locked_rooms[room_id]
+        if room.status == "reserved": room.status = "available"
     audit(db, user.id, "cancel", reservation_id, {"reason": payload.reason if payload else None, "room_ids": room_ids, "cancelled_at": datetime.utcnow().isoformat()})
     db.commit(); return {"reservation_id": reservation_id, "status": reservation.status, "room_ids": room_ids}
 
 
 @router.post("/reservations/{reservation_id}/no-show")
 def mark_no_show(reservation_id: int, payload: ActionReason | None = None, db: Session = Depends(get_db), user: User = Depends(require_roles("admin", "reception"))):
-    reservation = authorized_reservation_or_404(db, reservation_id, user.id)
+    reservation = locked_authorized_reservation_or_404(db, reservation_id, user.id)
     if reservation.status != "reserved": raise HTTPException(status_code=409, detail="Only a reserved arrival can be marked no-show")
     if reservation.check_in > date.today(): raise HTTPException(status_code=409, detail="A future reservation cannot be marked no-show")
     room_ids = reservation_rooms(db, reservation_id)
     validate_reservation_room_properties(db, reservation, room_ids)
+    locked_rooms = lock_rooms(db, room_ids)
+    if len(locked_rooms) != len(set(room_ids)):
+        raise HTTPException(status_code=409, detail="One or more assigned rooms no longer exist")
+    ensure_no_outstanding_reservation_deposits(db, reservation_id)
     reservation.status = "no_show"
     for room_id in room_ids:
-        room = db.get(Room, room_id)
-        if room and room.status == "reserved": room.status = "available"
+        room = locked_rooms[room_id]
+        if room.status == "reserved": room.status = "available"
     audit(db, user.id, "no_show", reservation_id, {"reason": payload.reason if payload else None, "room_ids": room_ids, "marked_at": datetime.utcnow().isoformat()})
     db.commit(); return {"reservation_id": reservation_id, "status": reservation.status, "room_ids": room_ids}
 
