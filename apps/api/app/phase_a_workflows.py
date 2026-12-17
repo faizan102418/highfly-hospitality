@@ -100,6 +100,28 @@ def stay_or_404(db: Session, stay_id: int, user_id: int) -> Stay:
     return stay
 
 
+def lock_stay_for_deposit_mutation(db: Session, stay_id: int, user_id: int) -> Stay:
+    """Use reservation -> stay lock order shared with cancellation and checkout."""
+    initial = stay_or_404(db, stay_id, user_id)
+    reservation = db.scalar(
+        select(Reservation)
+        .where(Reservation.id == initial.reservation_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    if reservation is None:
+        raise HTTPException(status_code=404, detail="Stay not found")
+    stay = db.scalar(
+        select(Stay)
+        .where(Stay.id == stay_id, Stay.reservation_id == reservation.id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    if stay is None:
+        raise HTTPException(status_code=404, detail="Stay not found")
+    return stay
+
+
 def deposit_balance(db: Session, stay_id: int) -> Decimal:
     rows = db.scalars(select(DepositTransaction).where(DepositTransaction.stay_id == stay_id)).all()
     balance = Decimal("0")
@@ -189,7 +211,7 @@ def list_stay_deposits(stay_id: int, db: Session = Depends(get_db), _: User = De
 
 
 def receive_deposit(stay_id: int, payload: DepositRequest, db: Session = Depends(get_db), user: User = Depends(require_roles("admin", "reception"))):
-    stay = stay_or_404(db, stay_id, user.id)
+    stay = lock_stay_for_deposit_mutation(db, stay_id, user.id)
     transaction = DepositTransaction(
         stay_id=stay.id,
         transaction_type="received",
@@ -223,7 +245,7 @@ def receive_deposit(stay_id: int, payload: DepositRequest, db: Session = Depends
 
 
 def refund_deposit(stay_id: int, payload: DepositRequest, db: Session = Depends(get_db), user: User = Depends(require_roles("admin", "reception"))):
-    stay = stay_or_404(db, stay_id, user.id)
+    stay = lock_stay_for_deposit_mutation(db, stay_id, user.id)
     amount = payload.amount.quantize(MONEY)
     balance = deposit_balance(db, stay.id)
     if amount > balance:
