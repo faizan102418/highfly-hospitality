@@ -3,6 +3,7 @@
 import unittest
 from decimal import Decimal
 from unittest.mock import MagicMock, patch
+from types import SimpleNamespace
 
 from fastapi import HTTPException
 
@@ -23,7 +24,7 @@ from datetime import date, timedelta
 class ReservationTerminalDepositGuardTests(unittest.TestCase):
     def make_db(self, stay_ids):
         db = MagicMock()
-        db.scalars.return_value.all.return_value = stay_ids
+        db.scalars.return_value.all.return_value = [SimpleNamespace(id=stay_id) for stay_id in stay_ids]
         return db
 
     def test_reservation_without_stays_can_be_terminated(self):
