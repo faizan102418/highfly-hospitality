@@ -6,7 +6,18 @@ from unittest.mock import MagicMock, patch
 
 from fastapi import HTTPException
 
-from app.reservation_workflows import ensure_no_outstanding_reservation_deposits
+from app.db import Base
+from app.models import Guest, Reservation, ReservationRoom, Role, Room, RoomType, User
+from app.reservation_workflows import (
+    ActionReason,
+    cancel_reservation,
+    ensure_no_outstanding_reservation_deposits,
+    mark_no_show,
+)
+from sqlalchemy import create_engine
+from sqlalchemy.orm import Session
+from tenant_test_support import ensure_test_property, ensure_test_property_access
+from datetime import date, timedelta
 
 
 class ReservationTerminalDepositGuardTests(unittest.TestCase):
@@ -62,6 +73,83 @@ class ReservationTerminalDepositGuardTests(unittest.TestCase):
             side_effect=[Decimal("0.00"), Decimal("-1.00")],
         ):
             ensure_no_outstanding_reservation_deposits(db, 41)
+
+
+
+class ReservationTerminalEndpointTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.engine = create_engine("sqlite:///:memory:", connect_args={"check_same_thread": False})
+        Base.metadata.create_all(bind=cls.engine)
+
+    def setUp(self):
+        self.db = Session(self.engine)
+        self.property = ensure_test_property(self.db)
+        role = Role(name=f"reservation-terminal-{id(self)}")
+        self.db.add(role)
+        self.db.flush()
+        self.user = User(username=f"reservation-terminal-{id(self)}", password_hash="test", role_id=role.id)
+        self.db.add(self.user)
+        self.db.flush()
+        ensure_test_property_access(self.db, self.user.id, self.property.id)
+        guest = Guest(property_id=self.property.id, full_name="Terminal guard guest")
+        room_type = RoomType(property_id=self.property.id, name=f"Terminal type {id(self)}", base_rate=100)
+        self.db.add_all([guest, room_type])
+        self.db.flush()
+        self.room = Room(property_id=self.property.id, number=f"RT-{id(self)}", room_type_id=room_type.id, status="reserved")
+        self.db.add(self.room)
+        self.db.flush()
+        self.reservation = Reservation(
+            property_id=self.property.id,
+            guest_id=guest.id,
+            check_in=date.today(),
+            check_out=date.today() + timedelta(days=1),
+            status="reserved",
+        )
+        self.db.add(self.reservation)
+        self.db.flush()
+        self.db.add(ReservationRoom(reservation_id=self.reservation.id, room_id=self.room.id))
+        self.db.commit()
+
+    def tearDown(self):
+        self.db.rollback()
+        self.db.close()
+
+    def test_cancel_does_not_mutate_reservation_or_room_when_deposit_guard_rejects(self):
+        with patch(
+            "app.reservation_workflows.ensure_no_outstanding_reservation_deposits",
+            side_effect=HTTPException(status_code=409, detail="Outstanding deposit"),
+        ):
+            with self.assertRaises(HTTPException) as rejected:
+                cancel_reservation(self.reservation.id, ActionReason(reason="guest cancelled"), self.db, self.user)
+        self.assertEqual(rejected.exception.status_code, 409)
+        self.assertEqual(self.db.get(Reservation, self.reservation.id).status, "reserved")
+        self.assertEqual(self.db.get(Room, self.room.id).status, "reserved")
+
+    def test_no_show_does_not_mutate_reservation_or_room_when_deposit_guard_rejects(self):
+        with patch(
+            "app.reservation_workflows.ensure_no_outstanding_reservation_deposits",
+            side_effect=HTTPException(status_code=409, detail="Outstanding deposit"),
+        ):
+            with self.assertRaises(HTTPException) as rejected:
+                mark_no_show(self.reservation.id, ActionReason(reason="arrival not taken"), self.db, self.user)
+        self.assertEqual(rejected.exception.status_code, 409)
+        self.assertEqual(self.db.get(Reservation, self.reservation.id).status, "reserved")
+        self.assertEqual(self.db.get(Room, self.room.id).status, "reserved")
+
+    def test_cancel_releases_reserved_room_after_financial_guard_passes(self):
+        with patch("app.reservation_workflows.ensure_no_outstanding_reservation_deposits") as guard:
+            result = cancel_reservation(self.reservation.id, None, self.db, self.user)
+        guard.assert_called_once_with(self.db, self.reservation.id)
+        self.assertEqual(result["status"], "cancelled")
+        self.assertEqual(self.db.get(Room, self.room.id).status, "available")
+
+    def test_no_show_releases_reserved_room_after_financial_guard_passes(self):
+        with patch("app.reservation_workflows.ensure_no_outstanding_reservation_deposits") as guard:
+            result = mark_no_show(self.reservation.id, None, self.db, self.user)
+        guard.assert_called_once_with(self.db, self.reservation.id)
+        self.assertEqual(result["status"], "no_show")
+        self.assertEqual(self.db.get(Room, self.room.id).status, "available")
 
 
 if __name__ == "__main__":
