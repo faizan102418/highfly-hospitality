@@ -195,6 +195,32 @@ class ReservationTerminalEndpointTests(unittest.TestCase):
         lock.assert_called_once_with(db, 101, 7)
         self.assertEqual(result["stay_id"], 101)
 
+    def test_cancel_endpoint_rejects_real_outstanding_ledger_deposit(self):
+        received = FinancialTransaction(
+            property_id=self.property.id,
+            transaction_no=f"RT-CANCEL-DEP-{id(self)}",
+            business_date=date.today(),
+            transaction_type="deposit_received",
+            description="Synthetic deposit receipt",
+            created_by=self.user.id,
+        )
+        self.db.add(received)
+        self.db.flush()
+        self.db.add(LedgerEntry(
+            transaction_id=received.id,
+            account="Guest Deposits",
+            direction="credit",
+            amount=Decimal("40.00"),
+            stay_id=self.stay.id,
+        ))
+        self.db.commit()
+
+        with self.assertRaises(HTTPException) as rejected:
+            cancel_reservation(self.reservation.id, None, self.db, self.user)
+        self.assertEqual(rejected.exception.status_code, 409)
+        self.assertEqual(self.db.get(Reservation, self.reservation.id).status, "reserved")
+        self.assertEqual(self.db.get(Room, self.room.id).status, "reserved")
+
     def test_real_ledger_deposit_liability_blocks_until_refunded(self):
         received = FinancialTransaction(
             property_id=self.property.id,
