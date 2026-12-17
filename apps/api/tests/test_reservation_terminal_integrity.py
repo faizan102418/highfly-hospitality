@@ -52,7 +52,8 @@ class ReservationTerminalDepositGuardTests(unittest.TestCase):
         statement = db.scalars.call_args.args[0]
         self.assertEqual(statement.get_execution_options().get("populate_existing"), True)
         self.assertIsNotNone(statement._for_update_arg)
-        self.assertEqual(sorted(statement.compile().params.values())[0:2], [2, 5])
+        self.assertIn([2, 5], statement.compile().params.values())
+        self.assertIn("ORDER BY rooms.id", str(statement))
 
     def test_deposit_guard_locks_and_refreshes_stays_before_balance_reads(self):
         db = self.make_db([101, 102])
