@@ -36,6 +36,11 @@ class ReservationTerminalDepositGuardTests(unittest.TestCase):
         db.scalars.return_value.all.return_value = [SimpleNamespace(id=stay_id) for stay_id in stay_ids]
         return db
 
+    def test_room_lock_helper_empty_input_avoids_database_query(self):
+        db = MagicMock()
+        self.assertEqual(lock_rooms(db, []), {})
+        db.scalars.assert_not_called()
+
     def test_room_lock_helper_sorts_deduplicates_and_refreshes_rows(self):
         db = MagicMock()
         db.scalars.return_value.all.return_value = [
