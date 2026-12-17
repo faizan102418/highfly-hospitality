@@ -155,6 +155,28 @@ class ReservationTerminalEndpointTests(unittest.TestCase):
         self.assertEqual(self.db.get(Reservation, self.reservation.id).status, "reserved")
         self.assertEqual(self.db.get(Room, self.room.id).status, "reserved")
 
+    def test_checked_in_reservation_cannot_be_cancelled(self):
+        self.reservation.status = "checked_in"
+        self.db.commit()
+        with patch("app.reservation_workflows.ensure_no_outstanding_reservation_deposits") as guard:
+            with self.assertRaises(HTTPException) as rejected:
+                cancel_reservation(self.reservation.id, None, self.db, self.user)
+        self.assertEqual(rejected.exception.status_code, 409)
+        guard.assert_not_called()
+        self.assertEqual(self.db.get(Reservation, self.reservation.id).status, "checked_in")
+        self.assertEqual(self.db.get(Room, self.room.id).status, "reserved")
+
+    def test_checked_in_reservation_cannot_be_marked_no_show(self):
+        self.reservation.status = "checked_in"
+        self.db.commit()
+        with patch("app.reservation_workflows.ensure_no_outstanding_reservation_deposits") as guard:
+            with self.assertRaises(HTTPException) as rejected:
+                mark_no_show(self.reservation.id, None, self.db, self.user)
+        self.assertEqual(rejected.exception.status_code, 409)
+        guard.assert_not_called()
+        self.assertEqual(self.db.get(Reservation, self.reservation.id).status, "checked_in")
+        self.assertEqual(self.db.get(Room, self.room.id).status, "reserved")
+
     def test_future_reservation_cannot_be_marked_no_show(self):
         self.reservation.check_in = date.today() + timedelta(days=1)
         self.db.commit()
