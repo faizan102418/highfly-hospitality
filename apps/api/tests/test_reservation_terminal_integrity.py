@@ -9,6 +9,8 @@ from fastapi import HTTPException
 
 from app.db import Base
 from app.models import Guest, Reservation, ReservationRoom, Role, Room, RoomType, User
+from app.phase_a_workflows import lock_stay_for_deposit_mutation
+from app.pms_core import Stay
 from app.reservation_workflows import (
     ActionReason,
     cancel_reservation,
@@ -110,11 +112,26 @@ class ReservationTerminalEndpointTests(unittest.TestCase):
         self.db.add(self.reservation)
         self.db.flush()
         self.db.add(ReservationRoom(reservation_id=self.reservation.id, room_id=self.room.id))
+        self.stay = Stay(
+            reservation_id=self.reservation.id,
+            room_id=self.room.id,
+            guest_id=guest.id,
+            status="reserved",
+            check_in=self.reservation.check_in,
+            check_out=self.reservation.check_out,
+            agreed_rate=Decimal("100.00"),
+        )
+        self.db.add(self.stay)
         self.db.commit()
 
     def tearDown(self):
         self.db.rollback()
         self.db.close()
+
+    def test_deposit_mutation_lock_helper_returns_authorized_stay(self):
+        locked = lock_stay_for_deposit_mutation(self.db, self.stay.id, self.user.id)
+        self.assertEqual(locked.id, self.stay.id)
+        self.assertEqual(locked.reservation_id, self.reservation.id)
 
     def test_cancel_does_not_mutate_reservation_or_room_when_deposit_guard_rejects(self):
         with patch(
