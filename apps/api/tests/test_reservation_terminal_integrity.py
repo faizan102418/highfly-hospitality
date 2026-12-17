@@ -8,7 +8,7 @@ from types import SimpleNamespace
 from fastapi import HTTPException
 
 from app.db import Base
-from app.models import Guest, Reservation, ReservationRoom, Role, Room, RoomType, User
+from app.models import FinancialTransaction, Guest, LedgerEntry, Reservation, ReservationRoom, Role, Room, RoomType, User
 from app.phase_a_workflows import (
     DepositRequest,
     lock_stay_for_deposit_mutation,
@@ -162,6 +162,51 @@ class ReservationTerminalEndpointTests(unittest.TestCase):
             result = refund_deposit(101, DepositRequest(amount=Decimal("10.00")), db, user)
         lock.assert_called_once_with(db, 101, 7)
         self.assertEqual(result["stay_id"], 101)
+
+    def test_real_ledger_deposit_liability_blocks_until_refunded(self):
+        received = FinancialTransaction(
+            property_id=self.property.id,
+            transaction_no=f"RT-DEP-IN-{id(self)}",
+            business_date=date.today(),
+            transaction_type="deposit_received",
+            description="Synthetic deposit receipt",
+            created_by=self.user.id,
+        )
+        self.db.add(received)
+        self.db.flush()
+        self.db.add(LedgerEntry(
+            transaction_id=received.id,
+            account="Guest Deposits",
+            direction="credit",
+            amount=Decimal("85.25"),
+            stay_id=self.stay.id,
+        ))
+        self.db.commit()
+
+        with self.assertRaises(HTTPException) as rejected:
+            ensure_no_outstanding_reservation_deposits(self.db, self.reservation.id)
+        self.assertEqual(rejected.exception.status_code, 409)
+        self.assertIn("85.25", rejected.exception.detail)
+
+        refunded = FinancialTransaction(
+            property_id=self.property.id,
+            transaction_no=f"RT-DEP-OUT-{id(self)}",
+            business_date=date.today(),
+            transaction_type="deposit_refund",
+            description="Synthetic deposit refund",
+            created_by=self.user.id,
+        )
+        self.db.add(refunded)
+        self.db.flush()
+        self.db.add(LedgerEntry(
+            transaction_id=refunded.id,
+            account="Guest Deposits",
+            direction="debit",
+            amount=Decimal("85.25"),
+            stay_id=self.stay.id,
+        ))
+        self.db.commit()
+        ensure_no_outstanding_reservation_deposits(self.db, self.reservation.id)
 
     def test_deposit_mutation_lock_helper_returns_authorized_stay(self):
         locked = lock_stay_for_deposit_mutation(self.db, self.stay.id, self.user.id)
