@@ -9,7 +9,12 @@ from fastapi import HTTPException
 
 from app.db import Base
 from app.models import Guest, Reservation, ReservationRoom, Role, Room, RoomType, User
-from app.phase_a_workflows import lock_stay_for_deposit_mutation
+from app.phase_a_workflows import (
+    DepositRequest,
+    lock_stay_for_deposit_mutation,
+    receive_deposit,
+    refund_deposit,
+)
 from app.pms_core import Stay
 from app.reservation_workflows import (
     ActionReason,
@@ -127,6 +132,36 @@ class ReservationTerminalEndpointTests(unittest.TestCase):
     def tearDown(self):
         self.db.rollback()
         self.db.close()
+
+    def test_deposit_receipt_uses_reservation_first_lock(self):
+        from types import SimpleNamespace
+        db = MagicMock()
+        stay = SimpleNamespace(id=101, reservation_id=41)
+        user = SimpleNamespace(id=7)
+        with (
+            patch("app.phase_a_workflows.lock_stay_for_deposit_mutation", return_value=stay) as lock,
+            patch("app.phase_a_workflows.post_transaction"),
+            patch("app.phase_a_workflows.audit"),
+            patch("app.phase_a_workflows.deposit_balance", return_value=Decimal("10.00")),
+        ):
+            result = receive_deposit(101, DepositRequest(amount=Decimal("10.00")), db, user)
+        lock.assert_called_once_with(db, 101, 7)
+        self.assertEqual(result["stay_id"], 101)
+
+    def test_deposit_refund_uses_reservation_first_lock(self):
+        from types import SimpleNamespace
+        db = MagicMock()
+        stay = SimpleNamespace(id=101, reservation_id=41)
+        user = SimpleNamespace(id=7)
+        with (
+            patch("app.phase_a_workflows.lock_stay_for_deposit_mutation", return_value=stay) as lock,
+            patch("app.phase_a_workflows.post_transaction"),
+            patch("app.phase_a_workflows.audit"),
+            patch("app.phase_a_workflows.deposit_balance", side_effect=[Decimal("20.00"), Decimal("10.00")]),
+        ):
+            result = refund_deposit(101, DepositRequest(amount=Decimal("10.00")), db, user)
+        lock.assert_called_once_with(db, 101, 7)
+        self.assertEqual(result["stay_id"], 101)
 
     def test_deposit_mutation_lock_helper_returns_authorized_stay(self):
         locked = lock_stay_for_deposit_mutation(self.db, self.stay.id, self.user.id)
