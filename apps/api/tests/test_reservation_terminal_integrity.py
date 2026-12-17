@@ -177,6 +177,20 @@ class ReservationTerminalEndpointTests(unittest.TestCase):
         self.assertEqual(self.db.get(Reservation, self.reservation.id).status, "checked_in")
         self.assertEqual(self.db.get(Room, self.room.id).status, "reserved")
 
+    def test_cancel_does_not_mark_dirty_room_available(self):
+        self.room.status = "dirty"
+        self.db.commit()
+        with patch("app.reservation_workflows.ensure_no_outstanding_reservation_deposits"):
+            cancel_reservation(self.reservation.id, None, self.db, self.user)
+        self.assertEqual(self.db.get(Room, self.room.id).status, "dirty")
+
+    def test_no_show_does_not_mark_dirty_room_available(self):
+        self.room.status = "dirty"
+        self.db.commit()
+        with patch("app.reservation_workflows.ensure_no_outstanding_reservation_deposits"):
+            mark_no_show(self.reservation.id, None, self.db, self.user)
+        self.assertEqual(self.db.get(Room, self.room.id).status, "dirty")
+
     def test_future_reservation_cannot_be_marked_no_show(self):
         self.reservation.check_in = date.today() + timedelta(days=1)
         self.db.commit()
