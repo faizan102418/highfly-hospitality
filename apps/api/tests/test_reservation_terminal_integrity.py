@@ -48,6 +48,18 @@ class ReservationTerminalDepositGuardTests(unittest.TestCase):
         self.assertIsNotNone(statement._for_update_arg)
         self.assertEqual(sorted(statement.compile().params.values())[0:2], [2, 5])
 
+    def test_deposit_guard_locks_and_refreshes_stays_before_balance_reads(self):
+        db = self.make_db([101, 102])
+        with patch(
+            "app.deposit_transfer.stay_deposit_balance",
+            side_effect=[Decimal("0.00"), Decimal("0.00")],
+        ):
+            ensure_no_outstanding_reservation_deposits(db, 41)
+        statement = db.scalars.call_args.args[0]
+        self.assertIsNotNone(statement._for_update_arg)
+        self.assertEqual(statement.get_execution_options().get("populate_existing"), True)
+        self.assertIn("ORDER BY stays.id", str(statement))
+
     def test_reservation_without_stays_can_be_terminated(self):
         db = self.make_db([])
         with patch("app.deposit_transfer.stay_deposit_balance") as balance:
