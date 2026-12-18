@@ -213,6 +213,18 @@ class ReservationRoomAssignmentConsistencyTests(unittest.TestCase):
         self.assertEqual(rejected.exception.status_code, 400)
         self.assertEqual(first.room_id, self.rooms[0].id)
 
+
+    def test_multiple_stays_cannot_share_one_existing_room_link(self):
+        first = self.add_stay(self.rooms[0])
+        second = self.add_stay(self.rooms[1])
+        second.room_id = self.rooms[0].id
+        self.db.flush()
+        with self.assertRaises(HTTPException) as rejected:
+            self.invoke([self.rooms[2].id, self.rooms[3].id])
+        self.assertEqual(rejected.exception.status_code, 409)
+        self.assertEqual(first.room_id, self.rooms[0].id)
+        self.assertEqual(second.room_id, self.rooms[0].id)
+
     def test_inconsistent_legacy_stay_room_link_is_rejected_without_mutation(self):
         stay = self.add_stay(self.rooms[0])
         stay.room_id = self.rooms[1].id
