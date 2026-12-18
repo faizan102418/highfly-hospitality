@@ -351,6 +351,15 @@ class ReservationRoomAssignmentConsistencyTests(unittest.TestCase):
         self.assertEqual(self.db.get(Room, self.rooms[2].id).status, "available")
 
 
+
+    def test_pre_reserved_non_conflicting_target_remains_reserved(self):
+        stay = self.add_stay(self.rooms[0])
+        self.rooms[2].status = "reserved"
+        self.db.flush()
+        self.invoke([self.rooms[2].id])
+        self.assertEqual(stay.room_id, self.rooms[2].id)
+        self.assertEqual(self.db.get(Room, self.rooms[2].id).status, "reserved")
+
     def test_occupied_target_room_is_rejected_without_partial_assignment(self):
         stay = self.add_stay(self.rooms[0])
         self.rooms[2].status = "occupied"
