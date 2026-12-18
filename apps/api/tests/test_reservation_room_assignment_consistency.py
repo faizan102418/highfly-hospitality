@@ -97,6 +97,26 @@ class ReservationRoomAssignmentConsistencyTests(unittest.TestCase):
         self.assertEqual(self.db.get(Room, self.rooms[2].id).status, "reserved")
         self.assertEqual(result["stay_room_assignments"], {stay.id: self.rooms[2].id})
 
+
+    def test_explicit_mapping_can_swap_stays_between_existing_rooms(self):
+        first = self.add_stay(self.rooms[0])
+        second = self.add_stay(self.rooms[1])
+        self.invoke(
+            [self.rooms[0].id, self.rooms[1].id],
+            [
+                StayRoomAssignment(stay_id=first.id, room_id=self.rooms[1].id),
+                StayRoomAssignment(stay_id=second.id, room_id=self.rooms[0].id),
+            ],
+        )
+        self.assertEqual(first.room_id, self.rooms[1].id)
+        self.assertEqual(second.room_id, self.rooms[0].id)
+        self.assertEqual(
+            set(self.db.scalars(select(ReservationRoom.room_id).where(
+                ReservationRoom.reservation_id == self.reservation.id
+            )).all()),
+            {self.rooms[0].id, self.rooms[1].id},
+        )
+
     def test_multi_stay_replacement_requires_explicit_stay_mapping(self):
         first = self.add_stay(self.rooms[0])
         second = self.add_stay(self.rooms[1])
