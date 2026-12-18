@@ -265,6 +265,69 @@ class ReservationRoomAssignmentConsistencyTests(unittest.TestCase):
         self.invoke([self.rooms[2].id])
         self.assertEqual(self.db.get(Room, self.rooms[2].id).status, "available")
 
+
+    def test_occupied_target_room_is_rejected_without_partial_assignment(self):
+        stay = self.add_stay(self.rooms[0])
+        self.rooms[2].status = "occupied"
+        self.db.flush()
+        with self.assertRaises(HTTPException) as rejected:
+            self.invoke([self.rooms[2].id])
+        self.assertEqual(rejected.exception.status_code, 409)
+        self.assertEqual(stay.room_id, self.rooms[0].id)
+        self.assertEqual(self.db.get(Room, self.rooms[0].id).status, "reserved")
+        self.assertEqual(self.db.get(Room, self.rooms[2].id).status, "occupied")
+
+    def test_unknown_operational_room_state_is_rejected_as_target(self):
+        stay = self.add_stay(self.rooms[0])
+        self.rooms[2].status = "maintenance"
+        self.db.flush()
+        with self.assertRaises(HTTPException) as rejected:
+            self.invoke([self.rooms[2].id])
+        self.assertEqual(rejected.exception.status_code, 409)
+        self.assertEqual(stay.room_id, self.rooms[0].id)
+        self.assertEqual(self.db.get(Room, self.rooms[2].id).status, "maintenance")
+
+    def test_room_overlap_with_another_reservation_is_rejected(self):
+        stay = self.add_stay(self.rooms[0])
+        other_reservation = Reservation(
+            property_id=self.property.id,
+            guest_id=self.guest.id,
+            check_in=self.reservation.check_in,
+            check_out=self.reservation.check_out,
+            status="reserved",
+        )
+        self.db.add(other_reservation)
+        self.db.flush()
+        self.db.add(ReservationRoom(reservation_id=other_reservation.id, room_id=self.rooms[2].id))
+        self.db.flush()
+        with self.assertRaises(HTTPException) as rejected:
+            self.invoke([self.rooms[2].id])
+        self.assertEqual(rejected.exception.status_code, 409)
+        self.assertEqual(stay.room_id, self.rooms[0].id)
+        self.assertEqual(self.db.get(Room, self.rooms[2].id).status, "available")
+
+    def test_missing_target_room_is_rejected_without_partial_assignment(self):
+        stay = self.add_stay(self.rooms[0])
+        with self.assertRaises(HTTPException) as rejected:
+            self.invoke([999999])
+        self.assertEqual(rejected.exception.status_code, 400)
+        self.assertEqual(stay.room_id, self.rooms[0].id)
+        self.assertEqual(self.db.get(Room, self.rooms[0].id).status, "reserved")
+
+    def test_duplicate_requested_room_ids_are_rejected_before_stay_mutation(self):
+        stay = self.add_stay(self.rooms[0])
+        with self.assertRaises(HTTPException) as rejected:
+            self.invoke([self.rooms[2].id, self.rooms[2].id])
+        self.assertEqual(rejected.exception.status_code, 400)
+        self.assertEqual(stay.room_id, self.rooms[0].id)
+
+    def test_same_single_stay_room_is_idempotent(self):
+        stay = self.add_stay(self.rooms[0])
+        result = self.invoke([self.rooms[0].id])
+        self.assertEqual(stay.room_id, self.rooms[0].id)
+        self.assertEqual(result["stay_room_assignments"], {stay.id: self.rooms[0].id})
+        self.assertEqual(self.db.get(Room, self.rooms[0].id).status, "reserved")
+
     def test_audit_records_previous_and_new_stay_room_assignments(self):
         stay = self.add_stay(self.rooms[0])
         self.invoke([self.rooms[2].id])
