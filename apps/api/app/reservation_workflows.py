@@ -401,7 +401,7 @@ def replace_reservation_rooms(reservation_id: int, payload: RoomAssignmentsUpdat
     rooms = [locked_rooms[room_id] for room_id in payload.room_ids]
     if any(room.property_id != reservation.property_id for room in rooms):
         raise HTTPException(status_code=409, detail="All rooms must belong to the reservation property")
-    if any(room.status in ("dirty", "out_of_order") for room in rooms): raise HTTPException(status_code=409, detail="One or more rooms are not operationally bookable")
+    if any(room.status not in ("available", "reserved") for room in rooms): raise HTTPException(status_code=409, detail="One or more rooms are not operationally bookable")
     conflicts = [room.number for room in rooms if overlaps(db, room.id, reservation.check_in, reservation.check_out, reservation_id)]
     if conflicts: raise HTTPException(status_code=409, detail=f"Room(s) unavailable for dates: {', '.join(conflicts)}")
 
