@@ -251,6 +251,15 @@ class ReservationRoomAssignmentConsistencyTests(unittest.TestCase):
         self.assertEqual(second.room_id, self.rooms[1].id)
 
 
+
+    def test_replacement_preserves_occupied_state_on_released_source_room(self):
+        stay = self.add_stay(self.rooms[0])
+        self.rooms[0].status = "occupied"
+        self.db.flush()
+        self.invoke([self.rooms[2].id])
+        self.assertEqual(stay.room_id, self.rooms[2].id)
+        self.assertEqual(self.db.get(Room, self.rooms[0].id).status, "occupied")
+
     def test_old_dirty_room_state_is_not_reset_during_replacement(self):
         stay = self.add_stay(self.rooms[0])
         self.rooms[0].status = "dirty"
