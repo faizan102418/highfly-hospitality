@@ -174,6 +174,97 @@ class ReservationRoomAssignmentConsistencyTests(unittest.TestCase):
         self.assertEqual(first.room_id, self.rooms[0].id)
         self.assertEqual(second.room_id, self.rooms[1].id)
 
+
+    def test_old_dirty_room_state_is_not_reset_during_replacement(self):
+        stay = self.add_stay(self.rooms[0])
+        self.rooms[0].status = "dirty"
+        self.db.flush()
+        self.invoke([self.rooms[2].id])
+        self.assertEqual(stay.room_id, self.rooms[2].id)
+        self.assertEqual(self.db.get(Room, self.rooms[0].id).status, "dirty")
+
+    def test_old_out_of_order_room_state_is_not_reset_during_replacement(self):
+        stay = self.add_stay(self.rooms[0])
+        self.rooms[0].status = "out_of_order"
+        self.db.flush()
+        self.invoke([self.rooms[2].id])
+        self.assertEqual(stay.room_id, self.rooms[2].id)
+        self.assertEqual(self.db.get(Room, self.rooms[0].id).status, "out_of_order")
+
+    def test_dirty_target_room_is_rejected_without_changing_stay_or_links(self):
+        stay = self.add_stay(self.rooms[0])
+        self.rooms[2].status = "dirty"
+        self.db.flush()
+        with self.assertRaises(HTTPException) as rejected:
+            self.invoke([self.rooms[2].id])
+        self.assertEqual(rejected.exception.status_code, 409)
+        self.assertEqual(stay.room_id, self.rooms[0].id)
+        self.assertEqual(self.db.get(Room, self.rooms[0].id).status, "reserved")
+
+    def test_out_of_order_target_room_is_rejected_without_changing_stay_or_links(self):
+        stay = self.add_stay(self.rooms[0])
+        self.rooms[2].status = "out_of_order"
+        self.db.flush()
+        with self.assertRaises(HTTPException) as rejected:
+            self.invoke([self.rooms[2].id])
+        self.assertEqual(rejected.exception.status_code, 409)
+        self.assertEqual(stay.room_id, self.rooms[0].id)
+        self.assertEqual(self.db.get(Room, self.rooms[0].id).status, "reserved")
+
+    def test_duplicate_stay_ids_in_mapping_are_rejected(self):
+        first = self.add_stay(self.rooms[0])
+        self.add_stay(self.rooms[1])
+        with self.assertRaises(HTTPException) as rejected:
+            self.invoke(
+                [self.rooms[2].id, self.rooms[3].id],
+                [
+                    StayRoomAssignment(stay_id=first.id, room_id=self.rooms[2].id),
+                    StayRoomAssignment(stay_id=first.id, room_id=self.rooms[3].id),
+                ],
+            )
+        self.assertEqual(rejected.exception.status_code, 400)
+
+    def test_duplicate_room_ids_in_mapping_are_rejected(self):
+        first = self.add_stay(self.rooms[0])
+        second = self.add_stay(self.rooms[1])
+        with self.assertRaises(HTTPException) as rejected:
+            self.invoke(
+                [self.rooms[2].id, self.rooms[3].id],
+                [
+                    StayRoomAssignment(stay_id=first.id, room_id=self.rooms[2].id),
+                    StayRoomAssignment(stay_id=second.id, room_id=self.rooms[2].id),
+                ],
+            )
+        self.assertEqual(rejected.exception.status_code, 400)
+
+    def test_room_mapping_cannot_be_supplied_without_stay_records(self):
+        self.db.add(ReservationRoom(reservation_id=self.reservation.id, room_id=self.rooms[0].id))
+        self.db.flush()
+        with self.assertRaises(HTTPException) as rejected:
+            self.invoke(
+                [self.rooms[2].id],
+                [StayRoomAssignment(stay_id=9999, room_id=self.rooms[2].id)],
+            )
+        self.assertEqual(rejected.exception.status_code, 409)
+
+    def test_room_change_does_not_reset_old_room_when_it_is_not_reserved(self):
+        stay = self.add_stay(self.rooms[0])
+        self.rooms[0].status = "maintenance"
+        self.db.flush()
+        self.invoke([self.rooms[2].id])
+        self.assertEqual(stay.room_id, self.rooms[2].id)
+        self.assertEqual(self.db.get(Room, self.rooms[0].id).status, "maintenance")
+
+    def test_future_reservation_replacement_does_not_reserve_target_early(self):
+        stay = self.add_stay(self.rooms[0])
+        self.reservation.check_in = date.today() + timedelta(days=10)
+        stay.check_in = self.reservation.check_in
+        stay.check_out = self.reservation.check_out + timedelta(days=10)
+        self.reservation.check_out = stay.check_out
+        self.db.flush()
+        self.invoke([self.rooms[2].id])
+        self.assertEqual(self.db.get(Room, self.rooms[2].id).status, "available")
+
     def test_audit_records_previous_and_new_stay_room_assignments(self):
         stay = self.add_stay(self.rooms[0])
         self.invoke([self.rooms[2].id])
