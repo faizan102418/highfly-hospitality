@@ -188,6 +188,15 @@ class ReservationRoomAssignmentConsistencyTests(unittest.TestCase):
         self.assertEqual(stay.room_id, self.rooms[1].id)
         self.assertEqual(self.db.get(Room, self.rooms[0].id).status, "reserved")
 
+
+    def test_legacy_reservation_without_stays_preserves_old_dirty_room(self):
+        self.db.add(ReservationRoom(reservation_id=self.reservation.id, room_id=self.rooms[0].id))
+        self.rooms[0].status = "dirty"
+        self.db.flush()
+        self.invoke([self.rooms[2].id])
+        self.assertEqual(self.db.get(Room, self.rooms[0].id).status, "dirty")
+        self.assertEqual(self.db.get(Room, self.rooms[2].id).status, "reserved")
+
     def test_legacy_reservation_without_stays_can_still_change_room_links(self):
         self.db.add(ReservationRoom(reservation_id=self.reservation.id, room_id=self.rooms[0].id))
         self.db.flush()
