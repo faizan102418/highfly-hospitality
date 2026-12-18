@@ -410,13 +410,7 @@ def replace_reservation_rooms(reservation_id: int, payload: RoomAssignmentsUpdat
     conflicts = [room.number for room in rooms if overlaps(db, room.id, reservation.check_in, reservation.check_out, reservation_id)]
     if conflicts: raise HTTPException(status_code=409, detail=f"Room(s) unavailable for dates: {', '.join(conflicts)}")
 
-    stays = db.scalars(
-        select(Stay)
-        .where(Stay.reservation_id == reservation_id)
-        .order_by(Stay.id)
-        .with_for_update()
-        .execution_options(populate_existing=True)
-    ).all()
+    stays = lock_reservation_stays(db, reservation_id)
     stay_room_changes: dict[int, int] = {}
     if stays:
         stay_ids = [stay.id for stay in stays]
