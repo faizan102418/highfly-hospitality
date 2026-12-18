@@ -137,6 +137,21 @@ class ReservationRoomAssignmentConsistencyTests(unittest.TestCase):
         self.assertEqual(self.db.get(Room, self.rooms[0].id).status, "reserved")
         self.assertEqual(self.db.get(Room, self.rooms[2].id).status, "available")
 
+
+    def test_unknown_stay_id_in_explicit_mapping_is_rejected(self):
+        first = self.add_stay(self.rooms[0])
+        self.add_stay(self.rooms[1])
+        with self.assertRaises(HTTPException) as rejected:
+            self.invoke(
+                [self.rooms[2].id, self.rooms[3].id],
+                [
+                    StayRoomAssignment(stay_id=first.id, room_id=self.rooms[2].id),
+                    StayRoomAssignment(stay_id=999999, room_id=self.rooms[3].id),
+                ],
+            )
+        self.assertEqual(rejected.exception.status_code, 400)
+        self.assertEqual(first.room_id, self.rooms[0].id)
+
     def test_mapping_room_ids_must_match_requested_reservation_rooms(self):
         first = self.add_stay(self.rooms[0])
         with self.assertRaises(HTTPException) as rejected:
