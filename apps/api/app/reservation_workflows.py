@@ -445,6 +445,7 @@ def replace_reservation_rooms(reservation_id: int, payload: RoomAssignmentsUpdat
         if room_id not in old_ids: db.add(ReservationRoom(reservation_id=reservation_id, room_id=room_id))
 
     stays_by_id = {stay.id: stay for stay in stays}
+    previous_stay_rooms = {stay.id: stay.room_id for stay in stays}
     for stay_id, room_id in stay_room_changes.items():
         stays_by_id[stay_id].room_id = room_id
 
@@ -463,7 +464,7 @@ def replace_reservation_rooms(reservation_id: int, payload: RoomAssignmentsUpdat
         "from_room_ids": old_ids,
         "to_room_ids": payload.room_ids,
         "stay_room_assignments": [
-            {"stay_id": stay_id, "from_room_id": next(stay.room_id for stay in stays if stay.id == stay_id), "to_room_id": room_id}
+            {"stay_id": stay_id, "from_room_id": previous_stay_rooms[stay_id], "to_room_id": room_id}
             for stay_id, room_id in stay_room_changes.items()
         ],
     })
