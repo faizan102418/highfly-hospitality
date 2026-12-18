@@ -1,6 +1,7 @@
 """Reservation room edits must preserve the stay-to-room and room-state invariants."""
 
 import unittest
+from unittest.mock import MagicMock
 from datetime import date, timedelta
 from decimal import Decimal
 from uuid import uuid4
@@ -14,7 +15,7 @@ from app.db import Base
 from app.models import AuditLog, BusinessDateState, Guest, Reservation, ReservationRoom, Role, Room, RoomType, User
 from app.pms_core import Stay
 from app.tenancy import Property
-from app.reservation_workflows import RoomAssignmentsUpdate, StayRoomAssignment, replace_reservation_rooms
+from app.reservation_workflows import RoomAssignmentsUpdate, StayRoomAssignment, lock_reservation_stays, replace_reservation_rooms
 from tenant_test_support import ensure_test_property, ensure_test_property_access
 
 
@@ -86,6 +87,16 @@ class ReservationRoomAssignmentConsistencyTests(unittest.TestCase):
         self.db.rollback()
         self.db.close()
 
+
+
+    def test_reservation_stay_lock_helper_uses_ordered_refreshed_row_locks(self):
+        db = MagicMock()
+        db.scalars.return_value.all.return_value = []
+        self.assertEqual(lock_reservation_stays(db, 41), [])
+        statement = db.scalars.call_args.args[0]
+        self.assertIsNotNone(statement._for_update_arg)
+        self.assertTrue(statement.get_execution_options().get("populate_existing"))
+        self.assertIn("ORDER BY stays.id", str(statement))
 
     def test_empty_room_assignment_payload_is_rejected_by_schema(self):
         with self.assertRaises(ValidationError):
