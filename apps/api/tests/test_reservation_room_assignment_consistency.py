@@ -12,6 +12,7 @@ from sqlalchemy.orm import Session
 from app.db import Base
 from app.models import AuditLog, BusinessDateState, Guest, Reservation, ReservationRoom, Role, Room, RoomType, User
 from app.pms_core import Stay
+from app.tenancy import Property
 from app.reservation_workflows import RoomAssignmentsUpdate, StayRoomAssignment, replace_reservation_rooms
 from tenant_test_support import ensure_test_property, ensure_test_property_access
 
@@ -326,6 +327,38 @@ class ReservationRoomAssignmentConsistencyTests(unittest.TestCase):
         result = self.invoke([self.rooms[0].id])
         self.assertEqual(stay.room_id, self.rooms[0].id)
         self.assertEqual(result["stay_room_assignments"], {stay.id: self.rooms[0].id})
+        self.assertEqual(self.db.get(Room, self.rooms[0].id).status, "reserved")
+
+
+    def test_room_from_another_property_is_rejected_without_stay_mutation(self):
+        stay = self.add_stay(self.rooms[0])
+        other_property = Property(
+            organization_id=self.property.organization_id,
+            name=f"Other room property {uuid4().hex[:8]}",
+            code=f"OR-{uuid4().hex[:6]}",
+            slug=f"other-room-{uuid4().hex[:8]}",
+        )
+        self.db.add(other_property)
+        self.db.flush()
+        other_type = RoomType(
+            property_id=other_property.id,
+            name=f"Other room type {uuid4().hex[:8]}",
+            base_rate=Decimal("100.00"),
+        )
+        self.db.add(other_type)
+        self.db.flush()
+        foreign_room = Room(
+            property_id=other_property.id,
+            room_type_id=other_type.id,
+            number=f"FOREIGN-{uuid4().hex[:8]}",
+            status="available",
+        )
+        self.db.add(foreign_room)
+        self.db.flush()
+        with self.assertRaises(HTTPException) as rejected:
+            self.invoke([foreign_room.id])
+        self.assertEqual(rejected.exception.status_code, 409)
+        self.assertEqual(stay.room_id, self.rooms[0].id)
         self.assertEqual(self.db.get(Room, self.rooms[0].id).status, "reserved")
 
     def test_audit_records_previous_and_new_stay_room_assignments(self):
