@@ -6,6 +6,7 @@ from decimal import Decimal
 from uuid import uuid4
 
 from fastapi import HTTPException
+from pydantic import ValidationError
 from sqlalchemy import create_engine, select
 from sqlalchemy.orm import Session
 
@@ -84,6 +85,11 @@ class ReservationRoomAssignmentConsistencyTests(unittest.TestCase):
     def tearDown(self):
         self.db.rollback()
         self.db.close()
+
+
+    def test_empty_room_assignment_payload_is_rejected_by_schema(self):
+        with self.assertRaises(ValidationError):
+            RoomAssignmentsUpdate(room_ids=[])
 
     def test_single_stay_room_replacement_updates_both_assignment_records(self):
         stay = self.add_stay(self.rooms[0])
