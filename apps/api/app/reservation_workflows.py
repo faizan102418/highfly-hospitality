@@ -151,6 +151,17 @@ def reservation_rooms(db: Session, reservation_id: int) -> list[int]:
     return db.scalars(select(ReservationRoom.room_id).where(ReservationRoom.reservation_id == reservation_id)).all()
 
 
+def lock_reservation_stays(db: Session, reservation_id: int) -> list[Stay]:
+    """Lock all reservation stays in deterministic order and refresh ORM state."""
+    return db.scalars(
+        select(Stay)
+        .where(Stay.reservation_id == reservation_id)
+        .order_by(Stay.id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    ).all()
+
+
 def validate_reservation_room_properties(db: Session, reservation: Reservation, room_ids: list[int]) -> None:
     if not room_ids:
         return
@@ -185,13 +196,7 @@ def ensure_no_outstanding_reservation_deposits(db: Session, reservation_id: int)
     """Do not terminate a reservation while it still holds guest deposit liability."""
     from .deposit_transfer import stay_deposit_balance
 
-    stays = db.scalars(
-        select(Stay)
-        .where(Stay.reservation_id == reservation_id)
-        .order_by(Stay.id)
-        .with_for_update()
-        .execution_options(populate_existing=True)
-    ).all()
+    stays = lock_reservation_stays(db, reservation_id)
     outstanding = [
         (stay.id, stay_deposit_balance(db, stay.id))
         for stay in stays
