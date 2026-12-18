@@ -31,8 +31,14 @@ class ReservationUpdate(BaseModel):
     notes: str | None = None
 
 
+class StayRoomAssignment(BaseModel):
+    stay_id: int
+    room_id: int
+
+
 class RoomAssignmentsUpdate(BaseModel):
     room_ids: list[int] = Field(min_length=1)
+    stay_room_assignments: list[StayRoomAssignment] | None = None
 
 
 class ActionReason(BaseModel):
@@ -398,14 +404,71 @@ def replace_reservation_rooms(reservation_id: int, payload: RoomAssignmentsUpdat
     if any(room.status in ("dirty", "out_of_order") for room in rooms): raise HTTPException(status_code=409, detail="One or more rooms are not operationally bookable")
     conflicts = [room.number for room in rooms if overlaps(db, room.id, reservation.check_in, reservation.check_out, reservation_id)]
     if conflicts: raise HTTPException(status_code=409, detail=f"Room(s) unavailable for dates: {', '.join(conflicts)}")
+
+    stays = db.scalars(
+        select(Stay)
+        .where(Stay.reservation_id == reservation_id)
+        .order_by(Stay.id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    ).all()
+    stay_room_changes: dict[int, int] = {}
+    if stays:
+        stay_ids = [stay.id for stay in stays]
+        assigned_stay_rooms = [stay.room_id for stay in stays]
+        if len(assigned_stay_rooms) != len(set(assigned_stay_rooms)) or set(assigned_stay_rooms) != set(old_ids):
+            raise HTTPException(
+                status_code=409,
+                detail="Existing stay-to-room assignments are inconsistent; reconcile them before changing reservation rooms",
+            )
+        if payload.stay_room_assignments is not None:
+            requested_stay_ids = [item.stay_id for item in payload.stay_room_assignments]
+            requested_room_ids = [item.room_id for item in payload.stay_room_assignments]
+            if len(requested_stay_ids) != len(set(requested_stay_ids)) or set(requested_stay_ids) != set(stay_ids):
+                raise HTTPException(status_code=400, detail="Stay room assignments must include every existing stay exactly once")
+            if len(requested_room_ids) != len(set(requested_room_ids)) or set(requested_room_ids) != set(payload.room_ids):
+                raise HTTPException(status_code=400, detail="Stay room assignments must match the requested reservation rooms exactly")
+            stay_room_changes = dict(zip(requested_stay_ids, requested_room_ids))
+        elif len(stays) == 1 and len(payload.room_ids) == 1:
+            stay_room_changes = {stays[0].id: payload.room_ids[0]}
+        elif set(old_ids) != set(payload.room_ids):
+            raise HTTPException(
+                status_code=409,
+                detail="This reservation has multiple stays; provide an explicit stay_room_assignments mapping",
+            )
+    elif payload.stay_room_assignments is not None:
+        raise HTTPException(status_code=409, detail="Stay room assignments were supplied for a reservation without stays")
+
     for link in db.scalars(select(ReservationRoom).where(ReservationRoom.reservation_id == reservation_id)).all():
         if link.room_id not in payload.room_ids: db.delete(link)
     for room_id in payload.room_ids:
         if room_id not in old_ids: db.add(ReservationRoom(reservation_id=reservation_id, room_id=room_id))
+
+    stays_by_id = {stay.id: stay for stay in stays}
+    for stay_id, room_id in stay_room_changes.items():
+        stays_by_id[stay_id].room_id = room_id
+
+    business_date = get_current_business_date(db, property_id=reservation.property_id, fallback_to_today=True)
+    for room_id in old_ids:
+        if room_id not in payload.room_ids and locked_rooms[room_id].status == "reserved":
+            locked_rooms[room_id].status = "available"
+    if reservation.check_in <= business_date < reservation.check_out:
+        for room_id in payload.room_ids:
+            room = locked_rooms[room_id]
+            if room_id not in old_ids and room.status == "available":
+                room.status = "reserved"
+
     db.flush()
-    audit(db, user.id, "room_allocation_update", reservation_id, {"from_room_ids": old_ids, "to_room_ids": payload.room_ids})
+    audit(db, user.id, "room_allocation_update", reservation_id, {
+        "from_room_ids": old_ids,
+        "to_room_ids": payload.room_ids,
+        "stay_room_assignments": [
+            {"stay_id": stay_id, "from_room_id": next(stay.room_id for stay in stays if stay.id == stay_id), "to_room_id": room_id}
+            for stay_id, room_id in stay_room_changes.items()
+        ],
+    })
     db.commit()
-    return {"reservation_id": reservation_id, "room_ids": payload.room_ids}
+    return {"reservation_id": reservation_id, "room_ids": payload.room_ids, "stay_room_assignments": stay_room_changes}
 
 
 @router.post("/reservations/{reservation_id}/extend")
