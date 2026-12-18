@@ -127,6 +127,21 @@ class ReservationRoomAssignmentConsistencyTests(unittest.TestCase):
         self.assertEqual(first.room_id, self.rooms[0].id)
         self.assertEqual(second.room_id, self.rooms[1].id)
 
+
+    def test_repeating_identical_explicit_mapping_is_idempotent(self):
+        first = self.add_stay(self.rooms[0])
+        second = self.add_stay(self.rooms[1])
+        mapping = [
+            StayRoomAssignment(stay_id=first.id, room_id=self.rooms[2].id),
+            StayRoomAssignment(stay_id=second.id, room_id=self.rooms[3].id),
+        ]
+        self.invoke([self.rooms[2].id, self.rooms[3].id], mapping)
+        self.invoke([self.rooms[2].id, self.rooms[3].id], mapping)
+        self.assertEqual(first.room_id, self.rooms[2].id)
+        self.assertEqual(second.room_id, self.rooms[3].id)
+        self.assertEqual(self.db.get(Room, self.rooms[0].id).status, "available")
+        self.assertEqual(self.db.get(Room, self.rooms[1].id).status, "available")
+
     def test_multi_stay_replacement_applies_explicit_mapping(self):
         first = self.add_stay(self.rooms[0])
         second = self.add_stay(self.rooms[1])
