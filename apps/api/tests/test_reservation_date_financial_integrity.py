@@ -320,6 +320,33 @@ class ReservationDateFinancialIntegrityTests(unittest.TestCase):
         self.assertEqual(rejected.exception.status_code, 409)
         self.db.rollback()
 
+    def test_rate_period_outside_new_reservation_window_is_rejected(self):
+        self.segment.from_date = self.start - timedelta(days=1)
+        self.db.flush()
+        with self.assertRaises(HTTPException) as rejected:
+            self.update(check_in=self.start + timedelta(days=1))
+        self.assertEqual(rejected.exception.status_code, 409)
+        self.db.rollback()
+
+    def test_extension_without_rate_segments_still_updates_required_deposit(self):
+        self.prepare_in_house_stay()
+        self.db.delete(self.segment)
+        self.db.flush()
+        new_end = self.reservation.check_out + timedelta(days=1)
+        extend_stay(
+            self.reservation.id, ExtendStay(new_check_out=new_end), self.db, self.user
+        )
+        self.assertEqual(self.stay.deposit_required, Decimal("625.00"))
+
+    def test_legacy_reservation_without_stay_rows_can_change_dates(self):
+        self.db.delete(self.segment)
+        self.db.delete(self.stay)
+        self.db.flush()
+        new_end = self.end + timedelta(days=1)
+        result = self.update(check_out=new_end)
+        self.assertEqual(result["check_out"], new_end)
+        self.assertEqual(self.reservation.check_out, new_end)
+
     def test_stay_rows_are_locked_and_refreshed_before_date_mutation(self):
         from unittest.mock import MagicMock
         from app.reservation_workflows import lock_reservation_stays
