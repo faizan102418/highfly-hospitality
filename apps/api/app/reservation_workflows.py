@@ -561,17 +561,38 @@ def extend_stay(reservation_id: int, payload: ExtendStay, db: Session = Depends(
     conflicts = [locked_rooms[room_id].number for room_id in room_ids if room_id in locked_rooms and overlaps(db, room_id, reservation.check_out, payload.new_check_out, reservation_id)]
     if conflicts: raise HTTPException(status_code=409, detail=f"Extension conflicts with room(s): {', '.join(conflicts)}")
     old_checkout = reservation.check_out; reservation.check_out = payload.new_check_out
+    stay_schedule_changes = []
     for stay in lock_reservation_stays(db, reservation_id):
         segments = db.scalars(
             select(StayRateSegment).where(StayRateSegment.stay_id == stay.id)
             .order_by(StayRateSegment.from_date, StayRateSegment.id)
         ).all()
+        previous_schedule = [
+            {"from_date": str(segment.from_date), "to_date": str(segment.to_date)}
+            for segment in segments
+        ]
+        previous_required = money(stay.deposit_required)
         synchronize_stay_schedule(
             stay, stay.check_in, old_checkout, stay.check_in, payload.new_check_out, segments
         )
+        stay_schedule_changes.append({
+            "stay_id": stay.id,
+            "from_deposit_required": str(previous_required),
+            "to_deposit_required": str(money(stay.deposit_required)),
+            "rate_periods_before": previous_schedule,
+            "rate_periods_after": [
+                {"from_date": str(segment.from_date), "to_date": str(segment.to_date)}
+                for segment in segments
+            ],
+        })
         stay.check_out = payload.new_check_out
         ensure_stay_children(db, stay)
-    audit(db, user.id, "extend", reservation_id, {"from_check_out": str(old_checkout), "to_check_out": str(payload.new_check_out), "room_ids": room_ids})
+    audit(db, user.id, "extend", reservation_id, {
+        "from_check_out": str(old_checkout),
+        "to_check_out": str(payload.new_check_out),
+        "room_ids": room_ids,
+        "stay_schedule_changes": stay_schedule_changes,
+    })
     db.commit()
     return {"reservation_id": reservation_id, "old_check_out": old_checkout, "new_check_out": reservation.check_out, "room_ids": room_ids}
 
