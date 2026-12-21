@@ -392,8 +392,8 @@ def update_reservation(reservation_id: int, payload: ReservationUpdate, db: Sess
     if check_out <= check_in: raise HTTPException(status_code=400, detail="Check-out must be after check-in")
     if reservation.status == "checked_in" and check_in != reservation.check_in:
         raise HTTPException(status_code=409, detail="Check-in date cannot be changed after arrival")
-    business_date = get_current_business_date(db, property_id=reservation.property_id)
     if reservation.status == "checked_in":
+        business_date = get_current_business_date(db, property_id=reservation.property_id)
         if check_out < business_date:
             raise HTTPException(status_code=409, detail="An in-house reservation cannot be shortened to a past business date")
         for stay in lock_reservation_stays(db, reservation_id):
@@ -552,7 +552,9 @@ def replace_reservation_rooms(reservation_id: int, payload: RoomAssignmentsUpdat
 def extend_stay(reservation_id: int, payload: ExtendStay, db: Session = Depends(get_db), user: User = Depends(require_roles("admin", "reception"))):
     reservation = locked_authorized_reservation_or_404(db, reservation_id, user.id)
     if reservation.status != "checked_in": raise HTTPException(status_code=409, detail="Only an in-house stay can be extended")
-    business_date = get_current_business_date(db, property_id=reservation.property_id)
+    business_date = get_current_business_date(
+        db, property_id=reservation.property_id, fallback_to_today=True
+    )
     if payload.new_check_out <= reservation.check_in or payload.new_check_out <= business_date: raise HTTPException(status_code=400, detail="New check-out date is invalid")
     if payload.new_check_out <= reservation.check_out: raise HTTPException(status_code=400, detail="Use a later date to extend the stay")
     room_ids = reservation_rooms(db, reservation_id)
