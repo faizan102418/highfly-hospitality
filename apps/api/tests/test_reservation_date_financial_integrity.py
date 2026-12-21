@@ -452,6 +452,41 @@ class ReservationDateFinancialIntegrityTests(unittest.TestCase):
         self.assertEqual(rejected.exception.status_code, 409)
         self.db.rollback()
 
+    def test_audit_records_each_stay_when_reservation_has_multiple_rooms(self):
+        import json
+        from app.models import AuditLog
+        second_room = Room(
+            property_id=self.property.id,
+            room_type_id=self.room_type.id,
+            number=f"DI-AUDIT-{uuid4().hex[:8]}",
+            status="reserved",
+        )
+        self.db.add(second_room)
+        self.db.flush()
+        second_stay = Stay(
+            reservation_id=self.reservation.id, room_id=second_room.id,
+            guest_id=self.guest.id, status="reserved",
+            check_in=self.start, check_out=self.end,
+            agreed_rate=Decimal("200.00"), deposit_required=Decimal("800.00"),
+        )
+        self.db.add(second_stay)
+        self.db.flush()
+        self.db.add(StayRateSegment(
+            stay_id=second_stay.id, from_date=self.start, to_date=self.end,
+            rate=Decimal("200.00"), source="reservation",
+        ))
+        self.db.flush()
+        self.update(check_out=self.end + timedelta(days=1))
+        audit_row = self.db.scalar(
+            select(AuditLog).where(
+                AuditLog.entity_type == "reservation",
+                AuditLog.entity_id == str(self.reservation.id),
+                AuditLog.action == "update",
+            ).order_by(AuditLog.id.desc())
+        )
+        changes = json.loads(audit_row.details)["stay_schedule_changes"]
+        self.assertEqual({item["stay_id"] for item in changes}, {self.stay.id, second_stay.id})
+
     def test_stay_rows_are_locked_and_refreshed_before_date_mutation(self):
         from unittest.mock import MagicMock
         from app.reservation_workflows import lock_reservation_stays
