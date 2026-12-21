@@ -498,6 +498,12 @@ class ReservationDateFinancialIntegrityTests(unittest.TestCase):
         self.update(check_in=self.start + timedelta(days=1))
         self.assertEqual(self.stay.room_id, original_room_id)
 
+    def test_required_deposit_recalculation_preserves_currency_precision(self):
+        self.stay.agreed_rate = Decimal("123.45")
+        self.db.flush()
+        self.update(check_out=self.end + timedelta(days=1))
+        self.assertEqual(self.stay.deposit_required, Decimal("617.25"))
+
     def test_stay_rows_are_locked_and_refreshed_before_date_mutation(self):
         from unittest.mock import MagicMock
         from app.reservation_workflows import lock_reservation_stays
