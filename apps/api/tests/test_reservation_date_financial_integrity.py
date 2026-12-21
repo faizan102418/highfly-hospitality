@@ -487,6 +487,17 @@ class ReservationDateFinancialIntegrityTests(unittest.TestCase):
         changes = json.loads(audit_row.details)["stay_schedule_changes"]
         self.assertEqual({item["stay_id"] for item in changes}, {self.stay.id, second_stay.id})
 
+    def test_date_amendment_does_not_change_room_operational_state(self):
+        self.room.status = "dirty"
+        self.db.flush()
+        self.update(check_out=self.end + timedelta(days=1))
+        self.assertEqual(self.room.status, "dirty")
+
+    def test_date_amendment_does_not_change_stay_room_assignment(self):
+        original_room_id = self.stay.room_id
+        self.update(check_in=self.start + timedelta(days=1))
+        self.assertEqual(self.stay.room_id, original_room_id)
+
     def test_stay_rows_are_locked_and_refreshed_before_date_mutation(self):
         from unittest.mock import MagicMock
         from app.reservation_workflows import lock_reservation_stays
