@@ -1,0 +1,142 @@
+"""Reservation date edits keep stay finance and rate periods aligned."""
+import unittest
+from datetime import date, timedelta
+from decimal import Decimal
+from uuid import uuid4
+from unittest.mock import patch
+
+from fastapi import HTTPException
+from sqlalchemy import create_engine, select
+from sqlalchemy.orm import Session
+
+from app.db import Base
+from app.models import BusinessDateState, Folio, Guest, Reservation, ReservationRoom, Role, Room, RoomType, User
+from app.pms_core import Stay, StayRateSegment
+from app.reservation_workflows import ExtendStay, ReservationUpdate, extend_stay, update_reservation
+from app.tenancy import Property
+from tenant_test_support import ensure_test_property, ensure_test_property_access
+
+
+class ReservationDateFinancialIntegrityTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.engine = create_engine("sqlite:///:memory:", connect_args={"check_same_thread": False})
+        Base.metadata.create_all(bind=cls.engine)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.engine.dispose()
+
+    def setUp(self):
+        self.db = Session(self.engine)
+        self.property = ensure_test_property(self.db)
+        suffix = uuid4().hex[:10]
+        role = Role(name=f"date-integrity-{suffix}")
+        self.db.add(role)
+        self.db.flush()
+        self.user = User(username=f"date-integrity-{suffix}", password_hash="test", role_id=role.id)
+        self.db.add(self.user)
+        self.db.flush()
+        ensure_test_property_access(self.db, self.user.id, self.property.id)
+        self.guest = Guest(property_id=self.property.id, full_name="Date integrity guest")
+        self.room_type = RoomType(property_id=self.property.id, name=f"Date type {suffix}", base_rate=Decimal("125.00"))
+        self.db.add_all([self.guest, self.room_type])
+        self.db.flush()
+        self.room = Room(property_id=self.property.id, room_type_id=self.room_type.id, number=f"DI-{suffix}", status="reserved")
+        self.db.add(self.room)
+        self.db.flush()
+        self.start = date.today() + timedelta(days=10)
+        self.end = self.start + timedelta(days=4)
+        self.reservation = Reservation(
+            property_id=self.property.id, guest_id=self.guest.id,
+            check_in=self.start, check_out=self.end, status="reserved",
+        )
+        self.db.add(self.reservation)
+        self.db.flush()
+        self.db.add_all([
+            ReservationRoom(reservation_id=self.reservation.id, room_id=self.room.id),
+            Folio(reservation_id=self.reservation.id, status="open"),
+        ])
+        self.stay = Stay(
+            reservation_id=self.reservation.id, room_id=self.room.id, guest_id=self.guest.id,
+            status="reserved", check_in=self.start, check_out=self.end,
+            agreed_rate=Decimal("125.00"), deposit_required=Decimal("500.00"),
+        )
+        self.db.add(self.stay)
+        self.db.flush()
+        self.segment = StayRateSegment(
+            stay_id=self.stay.id, from_date=self.start, to_date=self.end,
+            rate=Decimal("125.00"), source="reservation",
+        )
+        self.db.add(self.segment)
+        self.db.add(BusinessDateState(property_id=self.property.id, current_business_date=date.today()))
+        self.db.flush()
+
+    def tearDown(self):
+        self.db.rollback()
+        self.db.close()
+
+    def update(self, **kwargs):
+        return update_reservation(self.reservation.id, ReservationUpdate(**kwargs), self.db, self.user)
+
+    def test_extending_reservation_recalculates_required_deposit(self):
+        new_end = self.end + timedelta(days=2)
+        self.update(check_out=new_end)
+        self.assertEqual(self.reservation.check_out, new_end)
+        self.assertEqual(self.stay.check_out, new_end)
+        self.assertEqual(self.stay.deposit_required, Decimal("750.00"))
+
+    def test_shortening_reservation_recalculates_required_deposit(self):
+        new_end = self.end - timedelta(days=1)
+        self.update(check_out=new_end)
+        self.assertEqual(self.stay.deposit_required, Decimal("375.00"))
+
+    def test_moving_reserved_arrival_recalculates_required_deposit_and_segment_start(self):
+        new_start = self.start + timedelta(days=1)
+        self.update(check_in=new_start)
+        self.assertEqual(self.stay.check_in, new_start)
+        self.assertEqual(self.stay.deposit_required, Decimal("375.00"))
+        self.assertEqual(self.segment.from_date, new_start)
+
+    def test_single_rate_segment_tracks_both_changed_boundaries(self):
+        new_start = self.start + timedelta(days=1)
+        new_end = self.end + timedelta(days=1)
+        self.update(check_in=new_start, check_out=new_end)
+        self.assertEqual(self.segment.from_date, new_start)
+        self.assertEqual(self.segment.to_date, new_end)
+
+    def test_update_response_reports_new_reservation_dates(self):
+        new_end = self.end + timedelta(days=1)
+        result = self.update(check_out=new_end)
+        self.assertEqual(result["check_out"], new_end)
+
+    def test_invalid_date_range_is_rejected_without_mutation(self):
+        with self.assertRaises(HTTPException) as rejected:
+            self.update(check_out=self.start)
+        self.assertEqual(rejected.exception.status_code, 400)
+        self.assertEqual(self.reservation.check_out, self.end)
+        self.assertEqual(self.stay.check_out, self.end)
+
+    def test_checked_in_arrival_date_cannot_be_rewritten(self):
+        self.reservation.status = "checked_in"
+        self.stay.status = "checked_in"
+        self.db.flush()
+        with self.assertRaises(HTTPException) as rejected:
+            self.update(check_in=self.start + timedelta(days=1))
+        self.assertEqual(rejected.exception.status_code, 409)
+        self.assertEqual(self.stay.check_in, self.start)
+
+    def test_stay_rows_are_locked_and_refreshed_before_date_mutation(self):
+        from unittest.mock import MagicMock
+        from app.reservation_workflows import lock_reservation_stays
+        db = MagicMock()
+        db.scalars.return_value.all.return_value = []
+        self.assertEqual(lock_reservation_stays(db, 55), [])
+        statement = db.scalars.call_args.args[0]
+        self.assertIsNotNone(statement._for_update_arg)
+        self.assertTrue(statement.get_execution_options().get("populate_existing"))
+        self.assertIn("ORDER BY stays.id", str(statement))
+
+
+if __name__ == "__main__":
+    unittest.main()
