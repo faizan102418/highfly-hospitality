@@ -401,6 +401,27 @@ class ReservationDateFinancialIntegrityTests(unittest.TestCase):
         self.assertEqual(self.stay.actual_check_in, actual)
         self.assertEqual(self.reservation.checked_in_at, actual)
 
+    def test_date_change_rejects_overlap_with_another_reservation(self):
+        other = Reservation(
+            property_id=self.property.id,
+            guest_id=self.guest.id,
+            check_in=self.end + timedelta(days=1),
+            check_out=self.end + timedelta(days=3),
+            status="reserved",
+        )
+        self.db.add(other)
+        self.db.flush()
+        self.db.add(ReservationRoom(
+            reservation_id=other.id,
+            room_id=self.room.id,
+        ))
+        self.db.flush()
+        with self.assertRaises(HTTPException) as rejected:
+            self.update(check_out=self.end + timedelta(days=2))
+        self.assertEqual(rejected.exception.status_code, 409)
+        self.assertEqual(self.reservation.check_out, self.end)
+        self.assertEqual(self.stay.check_out, self.end)
+
     def test_stay_rows_are_locked_and_refreshed_before_date_mutation(self):
         from unittest.mock import MagicMock
         from app.reservation_workflows import lock_reservation_stays
