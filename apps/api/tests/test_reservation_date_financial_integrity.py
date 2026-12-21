@@ -387,6 +387,20 @@ class ReservationDateFinancialIntegrityTests(unittest.TestCase):
             "625.00",
         )
 
+    def test_extension_preserves_actual_arrival_timestamps(self):
+        from datetime import datetime
+        self.prepare_in_house_stay()
+        actual = datetime.utcnow().replace(microsecond=0)
+        self.stay.actual_check_in = actual
+        self.reservation.checked_in_at = actual
+        self.db.flush()
+        new_end = self.reservation.check_out + timedelta(days=1)
+        extend_stay(
+            self.reservation.id, ExtendStay(new_check_out=new_end), self.db, self.user
+        )
+        self.assertEqual(self.stay.actual_check_in, actual)
+        self.assertEqual(self.reservation.checked_in_at, actual)
+
     def test_stay_rows_are_locked_and_refreshed_before_date_mutation(self):
         from unittest.mock import MagicMock
         from app.reservation_workflows import lock_reservation_stays
