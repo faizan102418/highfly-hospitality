@@ -347,6 +347,46 @@ class ReservationDateFinancialIntegrityTests(unittest.TestCase):
         self.assertEqual(result["check_out"], new_end)
         self.assertEqual(self.reservation.check_out, new_end)
 
+    def test_date_amendment_audit_includes_deposit_and_rate_period_deltas(self):
+        import json
+        from app.models import AuditLog
+        new_end = self.end + timedelta(days=1)
+        self.update(check_out=new_end)
+        audit_row = self.db.scalar(
+            select(AuditLog).where(
+                AuditLog.entity_type == "reservation",
+                AuditLog.entity_id == str(self.reservation.id),
+                AuditLog.action == "update",
+            ).order_by(AuditLog.id.desc())
+        )
+        details = json.loads(audit_row.details)
+        change = details["stay_schedule_changes"][0]
+        self.assertEqual(change["stay_id"], self.stay.id)
+        self.assertEqual(change["from_deposit_required"], "500.00")
+        self.assertEqual(change["to_deposit_required"], "625.00")
+        self.assertEqual(change["rate_periods_after"][0]["to_date"], str(new_end))
+
+    def test_extension_audit_includes_deposit_requirement_delta(self):
+        import json
+        from app.models import AuditLog
+        self.prepare_in_house_stay()
+        new_end = self.reservation.check_out + timedelta(days=1)
+        extend_stay(
+            self.reservation.id, ExtendStay(new_check_out=new_end), self.db, self.user
+        )
+        audit_row = self.db.scalar(
+            select(AuditLog).where(
+                AuditLog.entity_type == "reservation",
+                AuditLog.entity_id == str(self.reservation.id),
+                AuditLog.action == "extend",
+            ).order_by(AuditLog.id.desc())
+        )
+        details = json.loads(audit_row.details)
+        self.assertEqual(
+            details["stay_schedule_changes"][0]["to_deposit_required"],
+            "625.00",
+        )
+
     def test_stay_rows_are_locked_and_refreshed_before_date_mutation(self):
         from unittest.mock import MagicMock
         from app.reservation_workflows import lock_reservation_stays
