@@ -422,6 +422,36 @@ class ReservationDateFinancialIntegrityTests(unittest.TestCase):
         self.assertEqual(self.reservation.check_out, self.end)
         self.assertEqual(self.stay.check_out, self.end)
 
+    def test_extension_validates_against_property_business_date(self):
+        self.prepare_in_house_stay()
+        business_date = date.today() + timedelta(days=1)
+        with patch(
+            "app.reservation_workflows.get_current_business_date",
+            return_value=business_date,
+        ):
+            with self.assertRaises(HTTPException) as rejected:
+                extend_stay(
+                    self.reservation.id,
+                    ExtendStay(new_check_out=business_date),
+                    self.db,
+                    self.user,
+                )
+        self.assertEqual(rejected.exception.status_code, 400)
+        self.db.rollback()
+
+    def test_in_house_shortening_uses_property_business_date(self):
+        self.prepare_in_house_stay()
+        business_date = date.today() + timedelta(days=1)
+        target = date.today() + timedelta(days=1)
+        with patch(
+            "app.reservation_workflows.get_current_business_date",
+            return_value=business_date,
+        ):
+            with self.assertRaises(HTTPException) as rejected:
+                self.update(check_out=target)
+        self.assertEqual(rejected.exception.status_code, 409)
+        self.db.rollback()
+
     def test_stay_rows_are_locked_and_refreshed_before_date_mutation(self):
         from unittest.mock import MagicMock
         from app.reservation_workflows import lock_reservation_stays
