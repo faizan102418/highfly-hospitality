@@ -512,6 +512,11 @@ class ReservationDateFinancialIntegrityTests(unittest.TestCase):
         self.assertIsNone(self.stay.actual_check_in)
         self.assertEqual(self.stay.status, "reserved")
 
+    def test_reserved_date_edit_does_not_require_business_date_state(self):
+        with patch("app.reservation_workflows.get_current_business_date") as business_date:
+            self.update(check_out=self.end + timedelta(days=1))
+        business_date.assert_not_called()
+
     def test_stay_rows_are_locked_and_refreshed_before_date_mutation(self):
         from unittest.mock import MagicMock
         from app.reservation_workflows import lock_reservation_stays
