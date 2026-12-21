@@ -219,27 +219,47 @@ def synchronize_stay_schedule(
     segments: list[StayRateSegment],
 ) -> None:
     """Keep a stay's deposit requirement and edge-aligned rate periods in sync."""
-    nights = max(0, (new_check_out - new_check_in).days)
-    stay.deposit_required = money(stay.agreed_rate * nights)
     if not segments:
+        stay.deposit_required = money(
+            stay.agreed_rate * max(0, (new_check_out - new_check_in).days)
+        )
         return
 
     first = segments[0]
     last = segments[-1]
     proposed_start = new_check_in if first.from_date == old_check_in else first.from_date
     proposed_end = new_check_out if last.to_date == old_check_out else last.to_date
-    if proposed_start >= first.to_date or last.from_date >= proposed_end:
+    proposed_periods = [
+        (
+            proposed_start if index == 0 else segment.from_date,
+            proposed_end if index == len(segments) - 1 else segment.to_date,
+        )
+        for index, segment in enumerate(segments)
+    ]
+    if any(
+        period_start < new_check_in
+        or period_end > new_check_out
+        or period_start >= period_end
+        for period_start, period_end in proposed_periods
+    ):
         raise HTTPException(
             status_code=409,
-            detail=f"Date change would invalidate the rate period for stay {stay.id}",
+            detail=f"Date change would invalidate a rate period for stay {stay.id}",
         )
-    if any(segment.to_date <= segment.from_date for segment in segments):
+    if any(
+        proposed_periods[index][1] > proposed_periods[index + 1][0]
+        for index in range(len(proposed_periods) - 1)
+    ):
         raise HTTPException(
             status_code=409,
-            detail=f"Stay {stay.id} contains an invalid rate period; reconcile it before changing dates",
+            detail=f"Stay {stay.id} contains overlapping rate periods; reconcile them before changing dates",
         )
+
     first.from_date = proposed_start
     last.to_date = proposed_end
+    stay.deposit_required = money(
+        stay.agreed_rate * max(0, (new_check_out - new_check_in).days)
+    )
 
 
 def ensure_stay_children(db: Session, stay: Stay, guest_id: int | None = None) -> None:
