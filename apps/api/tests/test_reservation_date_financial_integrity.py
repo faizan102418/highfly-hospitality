@@ -441,7 +441,7 @@ class ReservationDateFinancialIntegrityTests(unittest.TestCase):
 
     def test_in_house_shortening_uses_property_business_date(self):
         self.prepare_in_house_stay()
-        business_date = date.today() + timedelta(days=1)
+        business_date = date.today() + timedelta(days=2)
         target = date.today() + timedelta(days=1)
         with patch(
             "app.reservation_workflows.get_current_business_date",
