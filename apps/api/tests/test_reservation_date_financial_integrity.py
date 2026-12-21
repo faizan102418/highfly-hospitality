@@ -11,7 +11,8 @@ from sqlalchemy.orm import Session
 
 from app.db import Base
 from app.models import BusinessDateState, Folio, Guest, Reservation, ReservationRoom, Role, Room, RoomType, User
-from app.pms_core import Stay, StayRateSegment
+from app.models import StayRateSegment
+from app.pms_core import Stay
 from app.reservation_workflows import ExtendStay, ReservationUpdate, extend_stay, update_reservation
 from app.tenancy import Property
 from tenant_test_support import ensure_test_property, ensure_test_property_access
