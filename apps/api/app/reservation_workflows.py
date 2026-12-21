@@ -430,19 +430,43 @@ def update_reservation(reservation_id: int, payload: ReservationUpdate, db: Sess
     old_check_out = reservation.check_out
     reservation.check_in = check_in; reservation.check_out = check_out; reservation.notes = payload.notes
     if payload.guest_id is not None: reservation.guest_id = payload.guest_id
+    stay_schedule_changes = []
     for stay in lock_reservation_stays(db, reservation_id):
         segments = db.scalars(
             select(StayRateSegment).where(StayRateSegment.stay_id == stay.id)
             .order_by(StayRateSegment.from_date, StayRateSegment.id)
         ).all()
+        previous_schedule = [
+            {"from_date": str(segment.from_date), "to_date": str(segment.to_date)}
+            for segment in segments
+        ]
+        previous_required = money(stay.deposit_required)
         synchronize_stay_schedule(
             stay, old_check_in, old_check_out, check_in, check_out, segments
         )
+        stay_schedule_changes.append({
+            "stay_id": stay.id,
+            "from_check_in": str(stay.check_in),
+            "from_check_out": str(stay.check_out),
+            "to_check_in": str(check_in),
+            "to_check_out": str(check_out),
+            "from_deposit_required": str(previous_required),
+            "to_deposit_required": str(money(stay.deposit_required)),
+            "rate_periods_before": previous_schedule,
+            "rate_periods_after": [
+                {"from_date": str(segment.from_date), "to_date": str(segment.to_date)}
+                for segment in segments
+            ],
+        })
         stay.check_in = check_in; stay.check_out = check_out
         if payload.guest_id is not None and stay.guest_id == old["guest_id"]:
             stay.guest_id = reservation.guest_id
         ensure_stay_children(db, stay)
-    audit(db, user.id, "update", reservation_id, {"from": old, "to": {"check_in": str(check_in), "check_out": str(check_out), "guest_id": reservation.guest_id, "notes": reservation.notes}})
+    audit(db, user.id, "update", reservation_id, {
+        "from": old,
+        "to": {"check_in": str(check_in), "check_out": str(check_out), "guest_id": reservation.guest_id, "notes": reservation.notes},
+        "stay_schedule_changes": stay_schedule_changes,
+    })
     db.commit()
     return {"id": reservation.id, "check_in": reservation.check_in, "check_out": reservation.check_out, "guest_id": reservation.guest_id, "status": reservation.status, "room_ids": current_rooms, "notes": reservation.notes}
 
