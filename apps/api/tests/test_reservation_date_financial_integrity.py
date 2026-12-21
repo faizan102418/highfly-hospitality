@@ -261,6 +261,65 @@ class ReservationDateFinancialIntegrityTests(unittest.TestCase):
             )
         self.assertEqual(rejected.exception.status_code, 400)
 
+    def test_multiple_stays_recalculate_each_required_deposit_from_its_own_rate(self):
+        second_room = Room(
+            property_id=self.property.id,
+            room_type_id=self.room_type.id,
+            number=f"DI-SECOND-{uuid4().hex[:8]}",
+            status="reserved",
+        )
+        self.db.add(second_room)
+        self.db.flush()
+        second_stay = Stay(
+            reservation_id=self.reservation.id, room_id=second_room.id,
+            guest_id=self.guest.id, status="reserved",
+            check_in=self.start, check_out=self.end,
+            agreed_rate=Decimal("200.00"), deposit_required=Decimal("800.00"),
+        )
+        self.db.add(second_stay)
+        self.db.flush()
+        self.db.add(StayRateSegment(
+            stay_id=second_stay.id, from_date=self.start, to_date=self.end,
+            rate=Decimal("200.00"), source="reservation",
+        ))
+        self.db.flush()
+        self.update(check_out=self.end + timedelta(days=1))
+        self.assertEqual(self.stay.deposit_required, Decimal("625.00"))
+        self.assertEqual(second_stay.deposit_required, Decimal("1000.00"))
+
+    def test_date_change_does_not_rewrite_deposit_received_amount(self):
+        self.stay.deposit_received = Decimal("75.00")
+        self.db.flush()
+        self.update(check_out=self.end + timedelta(days=1))
+        self.assertEqual(self.stay.deposit_received, Decimal("75.00"))
+        self.assertEqual(self.stay.deposit_required, Decimal("625.00"))
+
+    def test_repeating_identical_date_update_is_idempotent(self):
+        target = self.end + timedelta(days=1)
+        self.update(check_out=target)
+        first_required = self.stay.deposit_required
+        self.update(check_out=target)
+        self.assertEqual(self.stay.deposit_required, first_required)
+        self.assertEqual(self.segment.to_date, target)
+
+    def test_multi_segment_overlap_is_rejected_without_commit(self):
+        second = StayRateSegment(
+            stay_id=self.stay.id,
+            from_date=self.start + timedelta(days=1),
+            to_date=self.end,
+            rate=Decimal("150.00"),
+            source="manual",
+        )
+        self.segment.to_date = self.start + timedelta(days=2)
+        self.db.add(second)
+        self.db.flush()
+        second.from_date = self.start + timedelta(days=1)
+        self.db.flush()
+        with self.assertRaises(HTTPException) as rejected:
+            self.update(check_out=self.end + timedelta(days=1))
+        self.assertEqual(rejected.exception.status_code, 409)
+        self.db.rollback()
+
     def test_stay_rows_are_locked_and_refreshed_before_date_mutation(self):
         from unittest.mock import MagicMock
         from app.reservation_workflows import lock_reservation_stays
