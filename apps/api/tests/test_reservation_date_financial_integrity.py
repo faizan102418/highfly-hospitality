@@ -69,7 +69,18 @@ class ReservationDateFinancialIntegrityTests(unittest.TestCase):
             rate=Decimal("125.00"), source="reservation",
         )
         self.db.add(self.segment)
-        self.db.add(BusinessDateState(property_id=self.property.id, current_business_date=date.today()))
+        business_date_state = self.db.scalar(
+            select(BusinessDateState).where(
+                BusinessDateState.property_id == self.property.id
+            )
+        )
+        if business_date_state is None:
+            self.db.add(BusinessDateState(
+                property_id=self.property.id,
+                current_business_date=date.today(),
+            ))
+        else:
+            business_date_state.current_business_date = date.today()
         self.db.flush()
 
     def tearDown(self):
