@@ -196,6 +196,71 @@ class ReservationDateFinancialIntegrityTests(unittest.TestCase):
         self.assertIsNotNone(audit_row)
         self.assertIn(str(self.end + timedelta(days=1)), audit_row.details)
 
+    def prepare_in_house_stay(self):
+        today = date.today()
+        self.reservation.check_in = today - timedelta(days=2)
+        self.reservation.check_out = today + timedelta(days=2)
+        self.reservation.status = "checked_in"
+        self.stay.check_in = self.reservation.check_in
+        self.stay.check_out = self.reservation.check_out
+        self.stay.status = "checked_in"
+        self.segment.from_date = self.reservation.check_in
+        self.segment.to_date = self.reservation.check_out
+        self.stay.deposit_required = Decimal("500.00")
+        self.db.flush()
+
+    def test_extension_recalculates_deposit_and_extends_single_rate_period(self):
+        self.prepare_in_house_stay()
+        new_end = self.reservation.check_out + timedelta(days=2)
+        result = extend_stay(
+            self.reservation.id, ExtendStay(new_check_out=new_end), self.db, self.user
+        )
+        self.assertEqual(result["new_check_out"], new_end)
+        self.assertEqual(self.stay.deposit_required, Decimal("750.00"))
+        self.assertEqual(self.segment.to_date, new_end)
+
+    def test_extension_updates_last_segment_without_rewriting_prior_rate_period(self):
+        self.prepare_in_house_stay()
+        old_end = self.reservation.check_out
+        middle = self.reservation.check_in + timedelta(days=2)
+        self.segment.to_date = middle
+        last = StayRateSegment(
+            stay_id=self.stay.id, from_date=middle, to_date=old_end,
+            rate=Decimal("150.00"), source="manual",
+        )
+        self.db.add(last)
+        self.db.flush()
+        new_end = old_end + timedelta(days=1)
+        extend_stay(
+            self.reservation.id, ExtendStay(new_check_out=new_end), self.db, self.user
+        )
+        self.assertEqual(self.segment.to_date, middle)
+        self.assertEqual(last.to_date, new_end)
+        self.assertEqual(self.stay.deposit_required, Decimal("625.00"))
+
+    def test_extension_rejects_checkout_on_or_before_property_business_date(self):
+        self.prepare_in_house_stay()
+        with self.assertRaises(HTTPException) as rejected:
+            extend_stay(
+                self.reservation.id,
+                ExtendStay(new_check_out=date.today()),
+                self.db,
+                self.user,
+            )
+        self.assertEqual(rejected.exception.status_code, 400)
+        self.db.rollback()
+
+    def test_extension_requires_a_later_checkout(self):
+        self.prepare_in_house_stay()
+        with self.assertRaises(HTTPException) as rejected:
+            extend_stay(
+                self.reservation.id,
+                ExtendStay(new_check_out=self.reservation.check_out),
+                self.db,
+                self.user,
+            )
+        self.assertEqual(rejected.exception.status_code, 400)
+
     def test_stay_rows_are_locked_and_refreshed_before_date_mutation(self):
         from unittest.mock import MagicMock
         from app.reservation_workflows import lock_reservation_stays
