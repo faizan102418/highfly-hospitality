@@ -210,6 +210,58 @@ def ensure_no_outstanding_reservation_deposits(db: Session, reservation_id: int)
         )
 
 
+def synchronize_stay_schedule(
+    stay: Stay,
+    old_check_in: date,
+    old_check_out: date,
+    new_check_in: date,
+    new_check_out: date,
+    segments: list[StayRateSegment],
+) -> None:
+    """Keep a stay's deposit requirement and edge-aligned rate periods in sync."""
+    if not segments:
+        stay.deposit_required = money(
+            stay.agreed_rate * max(0, (new_check_out - new_check_in).days)
+        )
+        return
+
+    first = segments[0]
+    last = segments[-1]
+    proposed_start = new_check_in if first.from_date == old_check_in else first.from_date
+    proposed_end = new_check_out if last.to_date == old_check_out else last.to_date
+    proposed_periods = [
+        (
+            proposed_start if index == 0 else segment.from_date,
+            proposed_end if index == len(segments) - 1 else segment.to_date,
+        )
+        for index, segment in enumerate(segments)
+    ]
+    if any(
+        period_start < new_check_in
+        or period_end > new_check_out
+        or period_start >= period_end
+        for period_start, period_end in proposed_periods
+    ):
+        raise HTTPException(
+            status_code=409,
+            detail=f"Date change would invalidate a rate period for stay {stay.id}",
+        )
+    if any(
+        proposed_periods[index][1] > proposed_periods[index + 1][0]
+        for index in range(len(proposed_periods) - 1)
+    ):
+        raise HTTPException(
+            status_code=409,
+            detail=f"Stay {stay.id} contains overlapping rate periods; reconcile them before changing dates",
+        )
+
+    first.from_date = proposed_start
+    last.to_date = proposed_end
+    stay.deposit_required = money(
+        stay.agreed_rate * max(0, (new_check_out - new_check_in).days)
+    )
+
+
 def ensure_stay_children(db: Session, stay: Stay, guest_id: int | None = None) -> None:
     occupant_id = guest_id or stay.guest_id
     if occupant_id and not db.scalar(select(StayOccupant.id).where(StayOccupant.stay_id == stay.id)):
@@ -344,7 +396,7 @@ def update_reservation(reservation_id: int, payload: ReservationUpdate, db: Sess
         business_date = get_current_business_date(db, property_id=reservation.property_id)
         if check_out < business_date:
             raise HTTPException(status_code=409, detail="An in-house reservation cannot be shortened to a past business date")
-        for stay in db.scalars(select(Stay).where(Stay.reservation_id == reservation_id)).all():
+        for stay in lock_reservation_stays(db, reservation_id):
             active_items = db.scalars(
                 select(FolioItem).join(Folio, Folio.id == FolioItem.folio_id).where(
                     Folio.reservation_id == reservation_id,
@@ -374,22 +426,47 @@ def update_reservation(reservation_id: int, payload: ReservationUpdate, db: Sess
     locked_rooms = lock_rooms(db, current_rooms)
     conflicts = [locked_rooms[room_id].number for room_id in current_rooms if room_id in locked_rooms and overlaps(db, room_id, check_in, check_out, reservation_id)]
     if conflicts: raise HTTPException(status_code=409, detail=f"Updated dates conflict with room(s): {', '.join(conflicts)}")
+    old_check_in = reservation.check_in
     old_check_out = reservation.check_out
     reservation.check_in = check_in; reservation.check_out = check_out; reservation.notes = payload.notes
     if payload.guest_id is not None: reservation.guest_id = payload.guest_id
-    for stay in db.scalars(select(Stay).where(Stay.reservation_id == reservation_id)).all():
-        stay.check_in = check_in; stay.check_out = check_out
-        stay.deposit_required = money(stay.agreed_rate * max(0, (check_out - check_in).days))
-        if payload.guest_id is not None and stay.guest_id == old["guest_id"]:
-            stay.guest_id = reservation.guest_id
+    stay_schedule_changes = []
+    for stay in lock_reservation_stays(db, reservation_id):
         segments = db.scalars(
             select(StayRateSegment).where(StayRateSegment.stay_id == stay.id)
             .order_by(StayRateSegment.from_date, StayRateSegment.id)
         ).all()
-        if len(segments) == 1 and segments[0].to_date == old_check_out:
-            segments[0].to_date = check_out
+        previous_schedule = [
+            {"from_date": str(segment.from_date), "to_date": str(segment.to_date)}
+            for segment in segments
+        ]
+        previous_required = money(stay.deposit_required)
+        synchronize_stay_schedule(
+            stay, old_check_in, old_check_out, check_in, check_out, segments
+        )
+        stay_schedule_changes.append({
+            "stay_id": stay.id,
+            "from_check_in": str(stay.check_in),
+            "from_check_out": str(stay.check_out),
+            "to_check_in": str(check_in),
+            "to_check_out": str(check_out),
+            "from_deposit_required": str(previous_required),
+            "to_deposit_required": str(money(stay.deposit_required)),
+            "rate_periods_before": previous_schedule,
+            "rate_periods_after": [
+                {"from_date": str(segment.from_date), "to_date": str(segment.to_date)}
+                for segment in segments
+            ],
+        })
+        stay.check_in = check_in; stay.check_out = check_out
+        if payload.guest_id is not None and stay.guest_id == old["guest_id"]:
+            stay.guest_id = reservation.guest_id
         ensure_stay_children(db, stay)
-    audit(db, user.id, "update", reservation_id, {"from": old, "to": {"check_in": str(check_in), "check_out": str(check_out), "guest_id": reservation.guest_id, "notes": reservation.notes}})
+    audit(db, user.id, "update", reservation_id, {
+        "from": old,
+        "to": {"check_in": str(check_in), "check_out": str(check_out), "guest_id": reservation.guest_id, "notes": reservation.notes},
+        "stay_schedule_changes": stay_schedule_changes,
+    })
     db.commit()
     return {"id": reservation.id, "check_in": reservation.check_in, "check_out": reservation.check_out, "guest_id": reservation.guest_id, "status": reservation.status, "room_ids": current_rooms, "notes": reservation.notes}
 
@@ -475,7 +552,10 @@ def replace_reservation_rooms(reservation_id: int, payload: RoomAssignmentsUpdat
 def extend_stay(reservation_id: int, payload: ExtendStay, db: Session = Depends(get_db), user: User = Depends(require_roles("admin", "reception"))):
     reservation = locked_authorized_reservation_or_404(db, reservation_id, user.id)
     if reservation.status != "checked_in": raise HTTPException(status_code=409, detail="Only an in-house stay can be extended")
-    if payload.new_check_out <= reservation.check_in or payload.new_check_out <= date.today(): raise HTTPException(status_code=400, detail="New check-out date is invalid")
+    business_date = get_current_business_date(
+        db, property_id=reservation.property_id, fallback_to_today=True
+    )
+    if payload.new_check_out <= reservation.check_in or payload.new_check_out <= business_date: raise HTTPException(status_code=400, detail="New check-out date is invalid")
     if payload.new_check_out <= reservation.check_out: raise HTTPException(status_code=400, detail="Use a later date to extend the stay")
     room_ids = reservation_rooms(db, reservation_id)
     validate_reservation_room_properties(db, reservation, room_ids)
@@ -483,17 +563,38 @@ def extend_stay(reservation_id: int, payload: ExtendStay, db: Session = Depends(
     conflicts = [locked_rooms[room_id].number for room_id in room_ids if room_id in locked_rooms and overlaps(db, room_id, reservation.check_out, payload.new_check_out, reservation_id)]
     if conflicts: raise HTTPException(status_code=409, detail=f"Extension conflicts with room(s): {', '.join(conflicts)}")
     old_checkout = reservation.check_out; reservation.check_out = payload.new_check_out
-    for stay in db.scalars(select(Stay).where(Stay.reservation_id == reservation_id)).all():
-        stay.check_out = payload.new_check_out
-        stay.deposit_required = money(stay.agreed_rate * (payload.new_check_out - stay.check_in).days)
+    stay_schedule_changes = []
+    for stay in lock_reservation_stays(db, reservation_id):
         segments = db.scalars(
             select(StayRateSegment).where(StayRateSegment.stay_id == stay.id)
             .order_by(StayRateSegment.from_date, StayRateSegment.id)
         ).all()
-        if len(segments) == 1 and segments[0].to_date == old_checkout:
-            segments[0].to_date = payload.new_check_out
+        previous_schedule = [
+            {"from_date": str(segment.from_date), "to_date": str(segment.to_date)}
+            for segment in segments
+        ]
+        previous_required = money(stay.deposit_required)
+        synchronize_stay_schedule(
+            stay, stay.check_in, old_checkout, stay.check_in, payload.new_check_out, segments
+        )
+        stay_schedule_changes.append({
+            "stay_id": stay.id,
+            "from_deposit_required": str(previous_required),
+            "to_deposit_required": str(money(stay.deposit_required)),
+            "rate_periods_before": previous_schedule,
+            "rate_periods_after": [
+                {"from_date": str(segment.from_date), "to_date": str(segment.to_date)}
+                for segment in segments
+            ],
+        })
+        stay.check_out = payload.new_check_out
         ensure_stay_children(db, stay)
-    audit(db, user.id, "extend", reservation_id, {"from_check_out": str(old_checkout), "to_check_out": str(payload.new_check_out), "room_ids": room_ids})
+    audit(db, user.id, "extend", reservation_id, {
+        "from_check_out": str(old_checkout),
+        "to_check_out": str(payload.new_check_out),
+        "room_ids": room_ids,
+        "stay_schedule_changes": stay_schedule_changes,
+    })
     db.commit()
     return {"reservation_id": reservation_id, "old_check_out": old_checkout, "new_check_out": reservation.check_out, "room_ids": room_ids}
 
