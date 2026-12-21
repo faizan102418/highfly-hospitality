@@ -137,6 +137,65 @@ class ReservationDateFinancialIntegrityTests(unittest.TestCase):
         self.assertEqual(rejected.exception.status_code, 409)
         self.assertEqual(self.stay.check_in, self.start)
 
+    def test_multiple_rate_segments_keep_interior_boundary_while_outer_dates_move(self):
+        second = StayRateSegment(
+            stay_id=self.stay.id,
+            from_date=self.start + timedelta(days=2),
+            to_date=self.end,
+            rate=Decimal("150.00"),
+            source="manual",
+        )
+        self.segment.to_date = self.start + timedelta(days=2)
+        self.db.add(second)
+        self.db.flush()
+        new_start = self.start + timedelta(days=1)
+        new_end = self.end + timedelta(days=1)
+        self.update(check_in=new_start, check_out=new_end)
+        self.assertEqual(self.segment.from_date, new_start)
+        self.assertEqual(self.segment.to_date, second.from_date)
+        self.assertEqual(second.to_date, new_end)
+
+    def test_date_change_without_rate_segments_still_recalculates_deposit(self):
+        self.db.delete(self.segment)
+        self.db.flush()
+        self.update(check_out=self.end + timedelta(days=1))
+        self.assertEqual(self.stay.deposit_required, Decimal("625.00"))
+
+    def test_rate_segment_period_cannot_become_empty_after_date_change(self):
+        self.segment.to_date = self.start + timedelta(days=1)
+        self.db.flush()
+        with self.assertRaises(HTTPException) as rejected:
+            self.update(check_in=self.start + timedelta(days=1))
+        self.assertEqual(rejected.exception.status_code, 409)
+        self.db.rollback()
+
+    def test_reservation_date_change_keeps_room_allocation_unchanged(self):
+        room_ids_before = self.db.scalars(
+            select(ReservationRoom.room_id).where(
+                ReservationRoom.reservation_id == self.reservation.id
+            )
+        ).all()
+        self.update(check_out=self.end + timedelta(days=1))
+        room_ids_after = self.db.scalars(
+            select(ReservationRoom.room_id).where(
+                ReservationRoom.reservation_id == self.reservation.id
+            )
+        ).all()
+        self.assertEqual(room_ids_after, room_ids_before)
+
+    def test_reservation_date_change_updates_audit_record(self):
+        from app.models import AuditLog
+        self.update(check_out=self.end + timedelta(days=1))
+        audit_row = self.db.scalar(
+            select(AuditLog).where(
+                AuditLog.entity_type == "reservation",
+                AuditLog.entity_id == str(self.reservation.id),
+                AuditLog.action == "update",
+            ).order_by(AuditLog.id.desc())
+        )
+        self.assertIsNotNone(audit_row)
+        self.assertIn(str(self.end + timedelta(days=1)), audit_row.details)
+
     def test_stay_rows_are_locked_and_refreshed_before_date_mutation(self):
         from unittest.mock import MagicMock
         from app.reservation_workflows import lock_reservation_stays
