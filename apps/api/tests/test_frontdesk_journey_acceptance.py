@@ -393,3 +393,15 @@ if __name__ == "__main__":
         self.assertEqual(rejected.exception.status_code, 409)
         self.assertEqual(self.db.get(Room, self.target.id).status, "occupied")
         self.db.rollback()
+
+    def test_housekeeping_task_cannot_start_twice(self):
+        reservation = self.checked_in_reservation()
+        transfer_room(reservation.id, RoomTransferRequest(from_room_id=self.source.id, to_room_id=self.target.id), self.db, self.user)
+        check_out_reservation(reservation.id, self.db, self.user)
+        task = create_task(self.target.id, HousekeepingTaskCreate(task_type="checkout_clean", reason="Double-start test"), self.db, self.user)
+        started = start_task(task["id"], self.db, self.user)
+        self.assertEqual(started["status"], "in_progress")
+        with self.assertRaises(HTTPException) as rejected:
+            start_task(task["id"], self.db, self.user)
+        self.assertEqual(rejected.exception.status_code, 409)
+        self.db.rollback()
