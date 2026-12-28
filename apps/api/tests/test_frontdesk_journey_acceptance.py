@@ -1,0 +1,266 @@
+"""PostgreSQL acceptance coverage for a complete front-desk room-transfer journey.
+
+All records are synthetic and the suite is skipped outside PostgreSQL CI.
+"""
+import unittest
+from datetime import date, timedelta
+from decimal import Decimal
+from uuid import uuid4
+
+from fastapi import HTTPException
+from sqlalchemy import func, select
+from sqlalchemy.orm import Session
+
+from app.db import engine
+from app.main import check_in_reservation, check_out_reservation, create_reservation, transfer_room
+from app.models import (
+    AuditLog, BusinessDateState, FinancialTransaction, Folio, FolioItem,
+    Guest, Payment, Reservation, ReservationRoom, Role, Room, RoomType, User,
+)
+from app.schemas import ReservationCreate, RoomTransferRequest
+from app.billing import PaymentCreate, FolioItemCreate, add_folio_item, add_payment, get_folio
+from app.housekeeping_control import HousekeepingTaskCreate, create_task, start_task, complete_task
+from app.pms_core import Stay
+from app.tenancy import PropertyUserAccess
+from tenant_test_support import ensure_test_property
+
+
+class FrontDeskJourneyAcceptanceTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        if engine.dialect.name != "postgresql":
+            raise unittest.SkipTest("HMS_DATABASE_URL is not PostgreSQL")
+
+    def setUp(self):
+        self.db = Session(engine)
+        self.addCleanup(self.db.close)
+        self.suffix = uuid4().hex[:10]
+        self.property = ensure_test_property(self.db)
+        role = self.db.scalar(select(Role).where(Role.name == "admin"))
+        if role is None:
+            role = Role(name="admin")
+            self.db.add(role)
+            self.db.flush()
+        self.user = User(
+            username=f"journey-{self.suffix}",
+            password_hash="synthetic-test",
+            role_id=role.id,
+        )
+        self.db.add(self.user)
+        self.db.flush()
+        self.db.add(PropertyUserAccess(
+            user_id=self.user.id,
+            property_id=self.property.id,
+            access_scope="property",
+            is_primary=True,
+        ))
+        business = self.db.scalar(select(BusinessDateState).where(
+            BusinessDateState.property_id == self.property.id
+        ))
+        if business is None:
+            self.db.add(BusinessDateState(
+                property_id=self.property.id,
+                current_business_date=date.today(),
+            ))
+        else:
+            business.current_business_date = date.today()
+
+        self.guest = Guest(
+            property_id=self.property.id,
+            full_name=f"Synthetic journey guest {self.suffix}",
+        )
+        self.room_type = RoomType(
+            property_id=self.property.id,
+            name=f"Journey type {self.suffix}",
+            base_rate=Decimal("100.00"),
+        )
+        self.db.add_all([self.guest, self.room_type])
+        self.db.flush()
+        self.source = Room(
+            property_id=self.property.id,
+            number=f"J-S-{self.suffix}",
+            room_type_id=self.room_type.id,
+            status="available",
+        )
+        self.target = Room(
+            property_id=self.property.id,
+            number=f"J-T-{self.suffix}",
+            room_type_id=self.room_type.id,
+            status="available",
+        )
+        self.dirty_target = Room(
+            property_id=self.property.id,
+            number=f"J-D-{self.suffix}",
+            room_type_id=self.room_type.id,
+            status="dirty",
+        )
+        self.ooo_target = Room(
+            property_id=self.property.id,
+            number=f"J-O-{self.suffix}",
+            room_type_id=self.room_type.id,
+            status="out_of_order",
+        )
+        self.db.add_all([self.source, self.target, self.dirty_target, self.ooo_target])
+        self.db.commit()
+
+    def make_reservation(self):
+        return create_reservation(
+            ReservationCreate(
+                guest_id=self.guest.id,
+                check_in=date.today(),
+                check_out=date.today() + timedelta(days=1),
+                room_ids=[self.source.id],
+            ),
+            self.db,
+            self.user,
+        )
+
+    def checked_in_reservation(self):
+        reservation = self.make_reservation()
+        self.db.commit()
+        check_in_reservation(reservation.id, self.db, self.user)
+        return reservation
+
+    def assigned_room_ids(self, reservation_id):
+        return set(self.db.scalars(
+            select(ReservationRoom.room_id).where(
+                ReservationRoom.reservation_id == reservation_id
+            )
+        ).all())
+
+    def test_complete_journey_transfers_room_then_checks_out_and_cleans(self):
+        reservation = self.checked_in_reservation()
+        folio_id = reservation.folio_id
+
+        moved = transfer_room(
+            reservation.id,
+            RoomTransferRequest(from_room_id=self.source.id, to_room_id=self.target.id),
+            self.db,
+            self.user,
+        )
+        self.assertEqual(moved.id, reservation.id)
+        self.assertEqual(self.assigned_room_ids(reservation.id), {self.target.id})
+        stay = self.db.scalar(select(Stay).where(Stay.reservation_id == reservation.id))
+        self.assertEqual(stay.room_id, self.target.id)
+        self.assertEqual(self.db.get(Room, self.source.id).status, "dirty")
+        self.assertEqual(self.db.get(Room, self.target.id).status, "occupied")
+        self.assertEqual(reservation.folio_id, folio_id)
+
+        charge = add_folio_item(
+            folio_id,
+            FolioItemCreate(
+                description="Synthetic transferred-room service",
+                category="other",
+                quantity=Decimal("1.00"),
+                unit_price=Decimal("100.00"),
+                discount=Decimal("0.00"),
+            ),
+            self.db,
+            self.user,
+        )
+        self.assertEqual(Decimal(charge.line_total), Decimal("100.00"))
+        payment = add_payment(
+            folio_id,
+            PaymentCreate(amount=Decimal("100.00"), method="cash", reference=f"J-{self.suffix}"),
+            f"journey-{self.suffix}",
+            self.db,
+            self.user,
+        )
+        replay = add_payment(
+            folio_id,
+            PaymentCreate(amount=Decimal("100.00"), method="cash", reference=f"J-{self.suffix}"),
+            f"journey-{self.suffix}",
+            self.db,
+            self.user,
+        )
+        self.assertEqual(payment.id, replay.id)
+        summary = get_folio(folio_id, self.db, self.user)
+        self.assertEqual(Decimal(summary.balance), Decimal("0.00"))
+
+        checked_out = check_out_reservation(reservation.id, self.db, self.user)
+        self.assertEqual(checked_out.status, "checked_out")
+        self.assertEqual(self.db.get(Folio, folio_id).status, "closed")
+        self.assertEqual(self.db.get(Room, self.target.id).status, "dirty")
+        self.assertEqual(self.db.get(Stay, stay.id).status, "completed")
+
+        task = create_task(
+            self.target.id,
+            HousekeepingTaskCreate(task_type="checkout_clean", reason="Synthetic transfer journey"),
+            self.db,
+            self.user,
+        )
+        self.assertEqual(task["status"], "pending")
+        started = start_task(task["id"], self.db, self.user)
+        self.assertEqual(started["status"], "in_progress")
+        completed = complete_task(task["id"], self.db, self.user)
+        self.assertEqual(completed["status"], "completed")
+        self.assertEqual(self.db.get(Room, self.target.id).status, "available")
+
+        transfer_audits = self.db.scalars(select(AuditLog).where(
+            AuditLog.property_id == self.property.id,
+            AuditLog.entity_type == "reservation",
+            AuditLog.entity_id == str(reservation.id),
+            AuditLog.action == "room_transfer",
+        )).all()
+        self.assertEqual(len(transfer_audits), 1)
+        self.assertEqual(
+            self.db.scalar(select(func.count(Payment.id)).where(Payment.folio_id == folio_id)),
+            1,
+        )
+        self.db.rollback()
+
+    def test_dirty_destination_rejection_preserves_active_room_assignment(self):
+        reservation = self.checked_in_reservation()
+        with self.assertRaises(HTTPException) as rejected:
+            transfer_room(
+                reservation.id,
+                RoomTransferRequest(from_room_id=self.source.id, to_room_id=self.dirty_target.id),
+                self.db,
+                self.user,
+            )
+        self.assertEqual(rejected.exception.status_code, 409)
+        self.assertEqual(self.assigned_room_ids(reservation.id), {self.source.id})
+        self.assertEqual(self.db.get(Room, self.source.id).status, "occupied")
+        self.assertEqual(self.db.get(Room, self.dirty_target.id).status, "dirty")
+        self.assertEqual(
+            self.db.scalar(select(func.count(AuditLog.id)).where(
+                AuditLog.entity_type == "reservation",
+                AuditLog.entity_id == str(reservation.id),
+                AuditLog.action == "room_transfer",
+            )),
+            0,
+        )
+        self.db.rollback()
+
+    def test_out_of_order_destination_rejection_preserves_active_room_assignment(self):
+        reservation = self.checked_in_reservation()
+        with self.assertRaises(HTTPException) as rejected:
+            transfer_room(
+                reservation.id,
+                RoomTransferRequest(from_room_id=self.source.id, to_room_id=self.ooo_target.id),
+                self.db,
+                self.user,
+            )
+        self.assertEqual(rejected.exception.status_code, 409)
+        self.assertEqual(self.assigned_room_ids(reservation.id), {self.source.id})
+        self.assertEqual(self.db.get(Room, self.source.id).status, "occupied")
+        self.assertEqual(self.db.get(Room, self.ooo_target.id).status, "out_of_order")
+        self.db.rollback()
+
+    def test_same_room_transfer_is_rejected_without_state_change(self):
+        reservation = self.checked_in_reservation()
+        with self.assertRaises(HTTPException) as rejected:
+            transfer_room(
+                reservation.id,
+                RoomTransferRequest(from_room_id=self.source.id, to_room_id=self.source.id),
+                self.db,
+                self.user,
+            )
+        self.assertEqual(rejected.exception.status_code, 400)
+        self.assertEqual(self.assigned_room_ids(reservation.id), {self.source.id})
+        self.assertEqual(self.db.get(Room, self.source.id).status, "occupied")
+        self.db.rollback()
+
+
+if __name__ == "__main__":
+    unittest.main()
