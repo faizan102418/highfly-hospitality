@@ -439,3 +439,15 @@ if __name__ == "__main__":
         second = create_task(self.target.id, payload, self.db, self.user)
         self.assertEqual(first["id"], second["id"])
         self.db.rollback()
+
+    def test_housekeeping_completion_does_not_reopen_folio(self):
+        reservation = self.checked_in_reservation()
+        folio_id = reservation.folio_id
+        transfer_room(reservation.id, RoomTransferRequest(from_room_id=self.source.id, to_room_id=self.target.id), self.db, self.user)
+        check_out_reservation(reservation.id, self.db, self.user)
+        task = create_task(self.target.id, HousekeepingTaskCreate(task_type="checkout_clean", reason="Folio isolation"), self.db, self.user)
+        start_task(task["id"], self.db, self.user)
+        complete_task(task["id"], self.db, self.user)
+        self.assertEqual(self.db.get(Folio, folio_id).status, "closed")
+        self.assertEqual(self.db.get(Reservation, reservation.id).status, "checked_out")
+        self.db.rollback()
