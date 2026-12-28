@@ -451,3 +451,11 @@ if __name__ == "__main__":
         self.assertEqual(self.db.get(Folio, folio_id).status, "closed")
         self.assertEqual(self.db.get(Reservation, reservation.id).status, "checked_out")
         self.db.rollback()
+
+    def test_transfer_keeps_single_stay_room_mapping(self):
+        reservation = self.checked_in_reservation()
+        transfer_room(reservation.id, RoomTransferRequest(from_room_id=self.source.id, to_room_id=self.target.id), self.db, self.user)
+        stay = self.db.scalar(select(Stay).where(Stay.reservation_id == reservation.id))
+        self.assertEqual(stay.room_id, self.target.id)
+        self.assertEqual(self.assigned_room_ids(reservation.id), {stay.room_id})
+        self.db.rollback()
