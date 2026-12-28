@@ -469,3 +469,17 @@ if __name__ == "__main__":
         self.assertEqual(rejected.exception.status_code, 409)
         self.assertEqual(self.db.get(Room, self.target.id).status, "dirty")
         self.db.rollback()
+
+    def test_charge_posted_before_transfer_remains_on_same_folio(self):
+        reservation = self.checked_in_reservation()
+        folio_id = reservation.folio_id
+        add_folio_item(folio_id, FolioItemCreate(
+            description="Pre-transfer synthetic charge", category="other",
+            quantity=Decimal("1.00"), unit_price=Decimal("17.50"), discount=Decimal("0.00"),
+        ), self.db, self.user)
+        transfer_room(reservation.id, RoomTransferRequest(from_room_id=self.source.id, to_room_id=self.target.id), self.db, self.user)
+        summary = get_folio(folio_id, self.db, self.user)
+        self.assertEqual(Decimal(summary.total), Decimal("17.50"))
+        self.assertEqual(self.db.get(Reservation, reservation.id).folio_id, folio_id)
+        self.assertEqual(self.db.scalar(select(func.count(FolioItem.id)).where(FolioItem.folio_id == folio_id)), 1)
+        self.db.rollback()
