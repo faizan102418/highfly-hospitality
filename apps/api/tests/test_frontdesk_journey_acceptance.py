@@ -292,3 +292,12 @@ if __name__ == "__main__":
         self.assertEqual(stay.actual_check_in, actual_check_in)
         self.assertIsNotNone(stay.actual_check_in)
         self.db.rollback()
+
+    def test_transfer_does_not_duplicate_operational_stays(self):
+        reservation = self.checked_in_reservation()
+        before = self.db.scalar(select(func.count(Stay.id)).where(Stay.reservation_id == reservation.id))
+        transfer_room(reservation.id, RoomTransferRequest(from_room_id=self.source.id, to_room_id=self.target.id), self.db, self.user)
+        after = self.db.scalar(select(func.count(Stay.id)).where(Stay.reservation_id == reservation.id))
+        self.assertEqual(before, 1)
+        self.assertEqual(after, before)
+        self.db.rollback()
