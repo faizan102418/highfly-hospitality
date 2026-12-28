@@ -273,3 +273,12 @@ if __name__ == "__main__":
         self.assertEqual(self.assigned_room_ids(reservation.id), {self.source.id})
         self.assertEqual(self.db.get(Room, self.source.id).status, "reserved")
         self.db.rollback()
+
+    def test_transfer_rejects_source_not_assigned_to_reservation(self):
+        reservation = self.checked_in_reservation()
+        with self.assertRaises(HTTPException) as rejected:
+            transfer_room(reservation.id, RoomTransferRequest(from_room_id=self.dirty_target.id, to_room_id=self.target.id), self.db, self.user)
+        self.assertEqual(rejected.exception.status_code, 409)
+        self.assertEqual(self.assigned_room_ids(reservation.id), {self.source.id})
+        self.assertEqual(self.db.get(Room, self.target.id).status, "available")
+        self.db.rollback()
