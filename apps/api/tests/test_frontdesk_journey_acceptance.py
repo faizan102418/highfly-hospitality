@@ -282,3 +282,13 @@ if __name__ == "__main__":
         self.assertEqual(self.assigned_room_ids(reservation.id), {self.source.id})
         self.assertEqual(self.db.get(Room, self.target.id).status, "available")
         self.db.rollback()
+
+    def test_transfer_preserves_actual_checkin_timestamp(self):
+        reservation = self.checked_in_reservation()
+        stay = self.db.scalar(select(Stay).where(Stay.reservation_id == reservation.id))
+        actual_check_in = stay.actual_check_in
+        transfer_room(reservation.id, RoomTransferRequest(from_room_id=self.source.id, to_room_id=self.target.id), self.db, self.user)
+        self.db.refresh(stay)
+        self.assertEqual(stay.actual_check_in, actual_check_in)
+        self.assertIsNotNone(stay.actual_check_in)
+        self.db.rollback()
