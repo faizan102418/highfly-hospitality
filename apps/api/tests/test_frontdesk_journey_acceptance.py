@@ -340,3 +340,12 @@ if __name__ == "__main__":
         self.assertIn(str(self.source.id), events[0].details)
         self.assertIn(str(self.target.id), events[0].details)
         self.db.rollback()
+
+    def test_repeated_checkin_is_rejected_without_room_state_change(self):
+        reservation = self.checked_in_reservation()
+        with self.assertRaises(HTTPException) as rejected:
+            check_in_reservation(reservation.id, self.db, self.user)
+        self.assertEqual(rejected.exception.status_code, 409)
+        self.assertEqual(self.db.get(Reservation, reservation.id).status, "checked_in")
+        self.assertEqual(self.db.get(Room, self.source.id).status, "occupied")
+        self.db.rollback()
