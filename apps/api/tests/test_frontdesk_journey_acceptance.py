@@ -368,3 +368,19 @@ if __name__ == "__main__":
         self.assertEqual(self.db.scalar(select(func.count(FinancialTransaction.id)).where(FinancialTransaction.reservation_id == reservation.id)), tx_before)
         self.assertEqual(self.db.scalar(select(func.count(FolioItem.id)).where(FolioItem.folio_id == reservation.folio_id)), item_before)
         self.db.rollback()
+
+    def test_transfer_after_checkout_is_rejected(self):
+        reservation = self.checked_in_reservation()
+        add_folio_item(reservation.folio_id, FolioItemCreate(
+            description="Settlement charge", category="other", quantity=Decimal("1.00"),
+            unit_price=Decimal("20.00"), discount=Decimal("0.00"),
+        ), self.db, self.user)
+        add_payment(reservation.folio_id, PaymentCreate(amount=Decimal("20.00"), method="cash"), f"post-checkout-{self.suffix}", self.db, self.user)
+        check_out_reservation(reservation.id, self.db, self.user)
+        with self.assertRaises(HTTPException) as rejected:
+            transfer_room(reservation.id, RoomTransferRequest(from_room_id=self.source.id, to_room_id=self.target.id), self.db, self.user)
+        self.assertEqual(rejected.exception.status_code, 409)
+        self.assertEqual(self.assigned_room_ids(reservation.id), {self.source.id})
+        self.assertEqual(self.db.get(Room, self.source.id).status, "dirty")
+        self.assertEqual(self.db.get(Room, self.target.id).status, "available")
+        self.db.rollback()
