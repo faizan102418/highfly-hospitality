@@ -327,3 +327,16 @@ if __name__ == "__main__":
         after = self.db.scalar(select(func.count(AuditLog.id)).where(AuditLog.action == "room_transfer"))
         self.assertEqual(after, before)
         self.db.rollback()
+
+    def test_transfer_audit_records_both_room_ids(self):
+        reservation = self.checked_in_reservation()
+        transfer_room(reservation.id, RoomTransferRequest(from_room_id=self.source.id, to_room_id=self.target.id), self.db, self.user)
+        events = self.db.scalars(select(AuditLog).where(
+            AuditLog.action == "room_transfer",
+            AuditLog.entity_type == "reservation",
+            AuditLog.entity_id == str(reservation.id),
+        )).all()
+        self.assertEqual(len(events), 1)
+        self.assertIn(str(self.source.id), events[0].details)
+        self.assertIn(str(self.target.id), events[0].details)
+        self.db.rollback()
