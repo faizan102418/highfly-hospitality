@@ -349,3 +349,22 @@ if __name__ == "__main__":
         self.assertEqual(self.db.get(Reservation, reservation.id).status, "checked_in")
         self.assertEqual(self.db.get(Room, self.source.id).status, "occupied")
         self.db.rollback()
+
+    def test_unsettled_checkout_after_transfer_rolls_back_financial_writes(self):
+        reservation = self.checked_in_reservation()
+        transfer_room(reservation.id, RoomTransferRequest(from_room_id=self.source.id, to_room_id=self.target.id), self.db, self.user)
+        add_folio_item(reservation.folio_id, FolioItemCreate(
+            description="Unpaid synthetic transfer charge", category="other",
+            quantity=Decimal("1.00"), unit_price=Decimal("45.00"), discount=Decimal("0.00"),
+        ), self.db, self.user)
+        tx_before = self.db.scalar(select(func.count(FinancialTransaction.id)).where(FinancialTransaction.reservation_id == reservation.id))
+        item_before = self.db.scalar(select(func.count(FolioItem.id)).where(FolioItem.folio_id == reservation.folio_id))
+        with self.assertRaises(HTTPException) as rejected:
+            check_out_reservation(reservation.id, self.db, self.user)
+        self.assertEqual(rejected.exception.status_code, 409)
+        self.assertEqual(self.db.get(Reservation, reservation.id).status, "checked_in")
+        self.assertEqual(self.db.get(Folio, reservation.folio_id).status, "open")
+        self.assertEqual(self.db.get(Room, self.target.id).status, "occupied")
+        self.assertEqual(self.db.scalar(select(func.count(FinancialTransaction.id)).where(FinancialTransaction.reservation_id == reservation.id)), tx_before)
+        self.assertEqual(self.db.scalar(select(func.count(FolioItem.id)).where(FolioItem.folio_id == reservation.folio_id)), item_before)
+        self.db.rollback()
