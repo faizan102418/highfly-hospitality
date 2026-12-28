@@ -309,3 +309,12 @@ if __name__ == "__main__":
         self.assertEqual(self.db.get(Reservation, reservation.id).folio_id, folio_id)
         self.assertEqual(self.db.scalar(select(func.count(Folio.id)).where(Folio.reservation_id == reservation.id)), 1)
         self.db.rollback()
+
+    def test_transfer_removes_source_link_and_adds_one_target_link(self):
+        reservation = self.checked_in_reservation()
+        transfer_room(reservation.id, RoomTransferRequest(from_room_id=self.source.id, to_room_id=self.target.id), self.db, self.user)
+        links = self.db.scalars(select(ReservationRoom).where(ReservationRoom.reservation_id == reservation.id)).all()
+        self.assertEqual(len(links), 1)
+        self.assertEqual(links[0].room_id, self.target.id)
+        self.assertEqual(self.assigned_room_ids(reservation.id), {self.target.id})
+        self.db.rollback()
