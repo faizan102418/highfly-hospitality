@@ -301,3 +301,11 @@ if __name__ == "__main__":
         self.assertEqual(before, 1)
         self.assertEqual(after, before)
         self.db.rollback()
+
+    def test_transfer_keeps_original_folio_identity(self):
+        reservation = self.checked_in_reservation()
+        folio_id = reservation.folio_id
+        transfer_room(reservation.id, RoomTransferRequest(from_room_id=self.source.id, to_room_id=self.target.id), self.db, self.user)
+        self.assertEqual(self.db.get(Reservation, reservation.id).folio_id, folio_id)
+        self.assertEqual(self.db.scalar(select(func.count(Folio.id)).where(Folio.reservation_id == reservation.id)), 1)
+        self.db.rollback()
