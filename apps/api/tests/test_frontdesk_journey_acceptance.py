@@ -429,3 +429,13 @@ if __name__ == "__main__":
         self.assertEqual(rejected.exception.status_code, 409)
         self.assertEqual(self.db.get(Room, self.target.id).status, "available")
         self.db.rollback()
+
+    def test_duplicate_active_housekeeping_creation_reuses_task(self):
+        reservation = self.checked_in_reservation()
+        transfer_room(reservation.id, RoomTransferRequest(from_room_id=self.source.id, to_room_id=self.target.id), self.db, self.user)
+        check_out_reservation(reservation.id, self.db, self.user)
+        payload = HousekeepingTaskCreate(task_type="checkout_clean", reason="Duplicate task guard")
+        first = create_task(self.target.id, payload, self.db, self.user)
+        second = create_task(self.target.id, payload, self.db, self.user)
+        self.assertEqual(first["id"], second["id"])
+        self.db.rollback()
