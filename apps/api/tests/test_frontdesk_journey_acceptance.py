@@ -318,3 +318,12 @@ if __name__ == "__main__":
         self.assertEqual(links[0].room_id, self.target.id)
         self.assertEqual(self.assigned_room_ids(reservation.id), {self.target.id})
         self.db.rollback()
+
+    def test_failed_transfer_does_not_write_audit_events(self):
+        reservation = self.checked_in_reservation()
+        before = self.db.scalar(select(func.count(AuditLog.id)).where(AuditLog.action == "room_transfer"))
+        with self.assertRaises(HTTPException):
+            transfer_room(reservation.id, RoomTransferRequest(from_room_id=self.dirty_target.id, to_room_id=self.target.id), self.db, self.user)
+        after = self.db.scalar(select(func.count(AuditLog.id)).where(AuditLog.action == "room_transfer"))
+        self.assertEqual(after, before)
+        self.db.rollback()
