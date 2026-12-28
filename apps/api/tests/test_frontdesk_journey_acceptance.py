@@ -384,3 +384,12 @@ if __name__ == "__main__":
         self.assertEqual(self.db.get(Room, self.source.id).status, "dirty")
         self.assertEqual(self.db.get(Room, self.target.id).status, "available")
         self.db.rollback()
+
+    def test_housekeeping_task_cannot_be_created_for_occupied_transfer_room(self):
+        reservation = self.checked_in_reservation()
+        transfer_room(reservation.id, RoomTransferRequest(from_room_id=self.source.id, to_room_id=self.target.id), self.db, self.user)
+        with self.assertRaises(HTTPException) as rejected:
+            create_task(self.target.id, HousekeepingTaskCreate(task_type="manual_clean", reason="Still occupied"), self.db, self.user)
+        self.assertEqual(rejected.exception.status_code, 409)
+        self.assertEqual(self.db.get(Room, self.target.id).status, "occupied")
+        self.db.rollback()
